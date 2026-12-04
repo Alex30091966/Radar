@@ -38,7 +38,7 @@ function run(name, args, extraEnv = {}) {
   const p = spawn(process.execPath, args, { cwd: root, env: { ...env, ...extraEnv }, stdio: ["ignore", "pipe", "pipe"] });
   const tag = `[${name}]`;
   p.stdout.on("data", (d) => process.stdout.write(d.toString().split(/\r?\n/).filter(Boolean).map((l) => `${tag} ${l}\n`).join("")));
-  p.stderr.on("data", (d) => process.stderr.write(d.toString().split(/\r?\n/).filter(Boolean).map((l) => `${tag} ${l}\n`).join("")));
+  p.stderr.on("data", (d) => process.stdout.write(d.toString().split(/\r?\n/).filter(Boolean).map((l) => `${tag} ${l}\n`).join("")));
   p.on("exit", (code) => {
     console.log(`${tag} terminó (código ${code})`);
     shutdown();

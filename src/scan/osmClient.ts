@@ -77,12 +77,13 @@ export function looseNamePattern(name: string): string | null {
     const ch = base[i], next = base[i + 1];
     if ((ch === "n" && next === "y")) { out += "(ny|ñ|n)"; i++; continue; }
     if (ch === "l" && (next === "l" || next === "·")) { out += "(l·l|ll|l)"; i += next === "·" ? 2 : 1; continue; }
-    if ("aeiou".includes(ch)) { out += V; continue; }
+    if ("aeiou".includes(ch)) { out += `${V}{0,2}`; continue; }
     if (ch === "n") { out += "(n|ñ|ny)"; continue; }
     if (ch === "c") { out += "[cç]"; continue; }
     if (ch === " " || ch === "-") { out += "[ -]"; continue; }
     if (ch === "'" ) { out += "'?"; continue; }
     out += ch;
+    if (/[a-z]/.test(ch) && next && !"aeiou ".includes(next) && !"aeiou".includes(ch)) out += `${V}?`;
   }
   return out;
 }

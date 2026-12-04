@@ -49,7 +49,11 @@ export function createEgressGate(opts: GateOptions) {
     const ev = { at: new Date().toISOString(), ...e };
     events.push(ev);
     if (events.length > 2000) events.shift();
-    if (e.decision === "bloqueado") log("warn", "gate.bloqueado", { host: e.host, port: e.port, reason: e.reason });
+    if (e.decision === "bloqueado") {
+      // Un dominio que no existe es lo normal al probar dominios probables: no es un aviso.
+      const missing = /resolver el nombre/i.test(e.reason ?? "");
+      log(missing ? "info" : "warn", missing ? "gate.dominio_inexistente" : "gate.bloqueado", { host: e.host, port: e.port, reason: e.reason });
+    }
   }
 
   /** Decide a qué IP:puerto conectar, o por qué no. */

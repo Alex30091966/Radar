@@ -132,6 +132,8 @@ describe("escaneo de un municipio (cliente OSM simulado)", () => {
     expect(re("sant feliu de codinas").test("Sant Feliu de Codines")).toBe(true);
     expect(re("montornes del valles").test("Montornès del Vallès")).toBe(true);
     expect(re("castellbisbal").test("Castellbisbal")).toBe(true);
+    expect(re("cardedu").test("Cardedeu")).toBe(true);
+    expect(re("granollers").test("Granollers")).toBe(true);
     expect(re("sabadell").test("Terrassa")).toBe(false);
     let overpassQuery = "";
     const fetchImpl = (async (url: string, init?: RequestInit) => {
