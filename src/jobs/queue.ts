@@ -51,11 +51,18 @@ export function activeJobFor(db: DB, dedupeKey: string): JobRow | undefined {
 }
 
 /** Reclama el siguiente trabajo en cola de forma atómica. */
+/**
+ * Siguiente trabajo: primero los escaneos/búsquedas (para que nunca esperen tras cientos de comprobaciones
+ * de webs), después las comprobaciones (las del escaneo más reciente primero) y por último las auditorías.
+ */
 export function claimNext(db: DB, kinds: JobKind[]): JobRow | undefined {
   const placeholders = kinds.map(() => "?").join(",");
   const tx = db.transaction(() => {
     const row = db
-      .prepare(`SELECT * FROM jobs WHERE status = 'en_cola' AND kind IN (${placeholders}) ORDER BY id LIMIT 1`)
+      .prepare(`SELECT * FROM jobs WHERE status = 'en_cola' AND kind IN (${placeholders})
+        ORDER BY CASE kind WHEN 'search' THEN 0 WHEN 'resolve' THEN 1 ELSE 2 END,
+                 CASE WHEN kind = 'resolve' AND json_extract(payload, '$.scanId') IS NOT NULL THEN -id ELSE id END
+        LIMIT 1`)
       .get(...kinds) as JobRow | undefined;
     if (!row) return undefined;
     const now = nowIso();

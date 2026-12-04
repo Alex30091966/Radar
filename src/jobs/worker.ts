@@ -69,5 +69,5 @@ export async function startWorker(db: DB, opts: { pollMs?: number; signal?: Abor
   };
   // Dos carriles: rápido (búsqueda/resolución) y auditorías (una a la vez).
   // Las comprobaciones de web son independientes: tres carriles en paralelo para escanear rápido.
-  await Promise.all([lane(["search", "resolve"]), lane(["resolve"]), lane(["resolve"]), lane(["audit"])]);
+  await Promise.all([lane(["search"]), lane(["search", "resolve"]), lane(["resolve"]), lane(["resolve"]), lane(["resolve"]), lane(["audit"])]);
 }

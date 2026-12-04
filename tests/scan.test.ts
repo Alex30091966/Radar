@@ -200,4 +200,12 @@ describe("escaneo de un municipio (cliente OSM simulado)", () => {
     expect(v.total).toBe(1);
     expect((db.prepare("SELECT locality FROM businesses").get() as { locality: string }).locality).toBe("Cardedeu");
   });
+
+  it("un escaneo nuevo pasa delante de las comprobaciones de webs pendientes", () => {
+    const db = openDb(":memory:");
+    for (let i = 0; i < 5; i++) enqueue(db, "resolve", `resolve:${i}`, { businessId: i, scanId: 1 });
+    enqueue(db, "search", "scan:cardedeu", { scanId: 2 });
+    expect(claimNext(db, ["search", "resolve"])!.kind).toBe("search");
+    expect(JSON.parse(claimNext(db, ["search", "resolve"])!.payload).businessId).toBe(4);
+  });
 });
