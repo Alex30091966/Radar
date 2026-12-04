@@ -372,9 +372,18 @@ export async function runAudit(input: AuditInput): Promise<AuditReport> {
   async function clickMarked(page: Page, kind: string): Promise<boolean> {
     const loc = page.locator(`[data-radar-banner] [data-radar-btn="${kind}"]`).first();
     if ((await loc.count()) === 0) return false;
-    await loc.click({ timeout: 3000 }).catch(() => undefined);
+    // Si la pulsación falla (equipo lento, elemento tapado), se informa: un clic no hecho
+    // no puede convertirse en hallazgo.
+    const ok = await loc.click({ timeout: 8000 }).then(() => true, () => false);
     await page.waitForTimeout(400);
-    return true;
+    return ok;
+  }
+
+  /** Espera a que el aviso marcado desaparezca tras elegir; false si sigue visible. */
+  async function bannerClosed(page: Page, ms = 5000): Promise<boolean> {
+    const loc = page.locator("[data-radar-banner]").first();
+    if ((await loc.count()) === 0) return true;
+    return loc.waitFor({ state: "hidden", timeout: ms }).then(() => true, () => false);
   }
 
   const trackingOf = (cookies: ObservedCookie[], reqs: ObservedRequest[]) => ({
@@ -485,8 +494,12 @@ export async function runAudit(input: AuditInput): Promise<AuditReport> {
         if (rejectLayer) {
           const beforeClick = sink.requests.length;
           const cookiesBefore = new Set((await snapshotCookies(ctx2)).map((c) => `${c.name}@${c.domain}`));
-          await clickMarked(p2, "rechazar");
-          notes.push(`Se pulsó «Rechazar» en la ${rejectLayer} capa`);
+          const clicked = await clickMarked(p2, "rechazar");
+          const closed = clicked && (await bannerClosed(p2));
+          if (!clicked) notes.push(`No se pudo completar la pulsación de «Rechazar» en la ${rejectLayer} capa; la persistencia no se evalúa`);
+          else if (!closed) notes.push("Tras pulsar «Rechazar» el aviso siguió visible; la persistencia no se evalúa");
+          else notes.push(`Se pulsó «Rechazar» en la ${rejectLayer} capa`);
+          if (!closed) status = "parcial";
           await p2.waitForTimeout(L.observeMs);
           await p2.reload({ waitUntil: "domcontentloaded" }).catch(() => undefined);
           await p2.waitForTimeout(L.observeMs);
@@ -495,11 +508,13 @@ export async function runAudit(input: AuditInput): Promise<AuditReport> {
           const cookiesAfter = await snapshotCookies(ctx2);
           const newCookies = cookiesAfter.filter((c) => !cookiesBefore.has(`${c.name}@${c.domain}`));
           const t2 = trackingOf(newCookies, after);
-          if (b2r.found) {
+          if (!closed) {
+            // Sin confirmar que la elección se aplicó, no se informa de falta de persistencia.
+          } else if (b2r.found) {
             notes.push("El aviso volvió a aparecer tras recargar");
             report.findings.push({ rule: RULES.COOKIE_RECHAZO_NO_PERSISTE, fingerprint: fp("persist", home), url: home, device: "escritorio", evidence: { tras_recarga: "Aviso visible de nuevo" }, steps: [`Abrir ${home} en una ventana privada nueva`, "Pulsar «Rechazar»", "Recargar la página"] });
           } else notes.push("El rechazo se mantuvo al recargar (no reapareció el aviso)");
-          if (t2.cookies.length || t2.requests.length) {
+          if (closed && (t2.cookies.length || t2.requests.length)) {
             report.findings.push({
               rule: RULES.COOKIE_TRAS_RECHAZO,
               fingerprint: fp("cookie-rechazo", home),
