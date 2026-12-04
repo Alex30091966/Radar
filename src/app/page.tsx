@@ -5,7 +5,7 @@ import { listRecentSearches } from "@/server/repo";
 import { listProviders } from "@/providers/registry";
 import { visitPolicy } from "@/jobs/visitPolicy";
 import { SearchForm } from "@/ui/SearchForm";
-import { SEARCH_STATUS, sectorLabel } from "@/domain/labels";
+import { SEARCH_STATUS, sectorLabel, sourceLabel } from "@/domain/labels";
 import { fmtDateServer } from "@/ui/format";
 
 export const dynamic = "force-dynamic";
@@ -19,7 +19,7 @@ export default function Home() {
     <>
       <section className="panel">
         <h1>Buscar negocios por código postal</h1>
-        <SearchForm sources={providers} defaultSource={c.APP_MODE === "demo" ? "demo" : "csv"} />
+        <SearchForm sources={providers} defaultSource={c.APP_MODE === "demo" ? "demo" : c.OSM_ENABLED ? "osm" : "csv"} />
         <div className="notice small">
           <strong>Modo {c.APP_MODE === "demo" ? "Demo" : "Datos reales"}.</strong>{" "}
           {c.APP_MODE === "demo"
@@ -42,7 +42,7 @@ export default function Home() {
                     <td><Link href={`/busquedas/${s.id}`}>{fmtDateServer(s.created_at)}</Link></td>
                     <td>{s.postal_code}</td>
                     <td>{sectorLabel(s.sector)}</td>
-                    <td>{s.source_id === "demo" ? "Demo" : "Importados (CSV)"}</td>
+                    <td>{sourceLabel(s.source_id)}</td>
                     <td>{SEARCH_STATUS[s.status as keyof typeof SEARCH_STATUS] ?? s.status}</td>
                   </tr>
                 ))}

@@ -211,7 +211,7 @@ cada proveedor.
 
 ## 7. Modo real: qué falta para activarlo
 
-`APP_MODE=real` funciona hoy con **importaciones CSV autorizadas**. Las
+`APP_MODE=real` funciona hoy con **OpenStreetMap** y con **importaciones CSV autorizadas**. Las
 auditorías de webs reales están **desactivadas** hasta que se cumplan las tres
 condiciones (`src/server/config.ts`):
 
@@ -229,7 +229,18 @@ Mientras tanto, la demo y los datos importados siguen operativos.
 
 ### Fuente real de negocios
 
-**No hay ninguna fuente real operativa**: requiere credenciales y aceptar términos.
+**OpenStreetMap (operativa, sin clave ni coste).** Con `APP_MODE=real` en `.env`,
+la fuente «OpenStreetMap» aparece en el buscador y consulta la API pública Overpass
+(`OSM_OVERPASS_URL`). Condiciones y límites:
+
+- Datos bajo licencia **ODbL**: se guardan y exportan, pero al reutilizarlos o
+  publicarlos hay que citar «© colaboradores de OpenStreetMap».
+- Solo aparecen negocios con `addr:postcode` igual al CP buscado: los que en OSM no
+  tienen CP no salen. La cobertura depende de lo que hayan mapeado los voluntarios.
+- OSM no confirma si un negocio sigue abierto (estado «desconocido»).
+- Servidor público de uso razonable: si responde «saturado», espera unos minutos.
+
+Google Places sigue **pendiente**: requiere clave, facturación y aceptar términos.
 Notas sobre Google Places (condiciones específicas de Google Maps Platform,
 modificadas el 15-10-2026; revisar las del EEE si la cuenta factura en el EEE):
 

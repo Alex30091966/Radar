@@ -1,0 +1,55 @@
+import { describe, it, expect } from "vitest";
+import { buildOverpassQuery, createOsmProvider, mapOsmElement } from "@/providers/osm";
+
+const sample = {
+  elements: [
+    { type: "node", id: 1, tags: { shop: "hairdresser", name: "Peluquería Real Uno", "addr:street": "Calle Mayor", "addr:housenumber": "5", "addr:postcode": "28012", "addr:city": "Madrid", phone: "+34 910 000 000;+34 600 000 000", website: "ejemplo-uno.es", "contact:instagram": "@peluuno" } },
+    { type: "way", id: 2, tags: { shop: "hairdresser", name: "Peluquería Real Uno", "addr:street": "Calle Mayor", "addr:housenumber": "5", "addr:postcode": "28012" } },
+    { type: "node", id: 3, tags: { shop: "hairdresser", name: "Otra CP", "addr:postcode": "28013" } },
+    { type: "node", id: 4, tags: { shop: "hairdresser" } },
+    { type: "node", id: 5, tags: { amenity: "dentist", name: "Clínica Dos", "addr:postcode": "28012", website: "javascript:alert(1)" } },
+  ],
+};
+
+function fakeFetch(status: number, body: unknown) {
+  const calls: { url: string; init: RequestInit }[] = [];
+  const f = (async (url: string, init: RequestInit) => {
+    calls.push({ url, init });
+    return new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
+  }) as unknown as typeof fetch;
+  return { f, calls };
+}
+
+describe("fuente OpenStreetMap", () => {
+  it("construye la consulta solo con CP válido y etiquetas del sector", () => {
+    const q = buildOverpassQuery("28012", "peluquerias", 20);
+    expect(q).toContain('["shop"="hairdresser"]["addr:postcode"="28012"]');
+    expect(q).not.toContain("dentist");
+    expect(buildOverpassQuery("28012", "todos", 20)).toContain("dentist");
+    expect(() => buildOverpassQuery('28012"];out;', "peluquerias", 20)).toThrow();
+  });
+
+  it("mapea etiquetas, normaliza web y perfil y rechaza URLs no http", () => {
+    const b = mapOsmElement(sample.elements[0] as never)!;
+    expect(b).toMatchObject({ sourceRef: "node/1", address: "Calle Mayor 5", postalCode: "28012", phone: "+34 910 000 000", website: "https://ejemplo-uno.es/", profileUrl: "https://www.instagram.com/peluuno/", fictitious: false, businessStatus: "desconocido" });
+    expect(mapOsmElement(sample.elements[4] as never)!.website).toBeNull();
+    expect(mapOsmElement(sample.elements[3] as never)).toBeNull();
+  });
+
+  it("filtra por CP, quita duplicados y respeta el límite", async () => {
+    const { f, calls } = fakeFetch(200, sample);
+    const p = createOsmProvider({ endpoint: "https://overpass.example/api/interpreter", userAgent: "Radar/test", fetchImpl: f });
+    const r = await p.search({ country: "ES", postalCode: "28012", sector: "todos", limit: 20 });
+    expect(r.kind).toBe("ok");
+    if (r.kind !== "ok") return;
+    expect(r.businesses.map((b) => b.name)).toEqual(["Peluquería Real Uno", "Clínica Dos"]);
+    expect((calls[0].init.headers as Record<string, string>)["user-agent"]).toBe("Radar/test");
+  });
+
+  it("informa de saturación y respuestas no válidas sin lanzar", async () => {
+    const p429 = createOsmProvider({ endpoint: "https://x.example/", userAgent: "t", fetchImpl: fakeFetch(429, "").f });
+    expect((await p429.search({ country: "ES", postalCode: "28012", sector: "peluquerias", limit: 5 })).kind).toBe("no_disponible");
+    const pBad = createOsmProvider({ endpoint: "https://x.example/", userAgent: "t", fetchImpl: fakeFetch(200, "<html>").f });
+    expect((await pBad.search({ country: "ES", postalCode: "28012", sector: "peluquerias", limit: 5 })).kind).toBe("no_disponible");
+  });
+});

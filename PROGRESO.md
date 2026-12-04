@@ -20,7 +20,7 @@ Registro para retomar el trabajo desde el último punto (regla de continuidad).
 - Fase 7: verificación desde un clon limpio (`npm ci`, `npm run check`).
 
 ## Pendiente (bloqueado por condiciones externas)
-- Fase 6: ninguna fuente real operativa. Google Places requiere cuenta de facturación, clave
+- Fase 6: fuente real OpenStreetMap (Overpass) operativa en modo real. Google Places requiere cuenta de facturación, clave
   (`GOOGLE_PLACES_API_KEY`) y aceptar sus términos; el adaptador no está implementado aún.
 - Auditorías de webs reales: requieren red aislada del equipo (VM/contenedor sin acceso a la LAN)
   y activar `AUDITS_ENABLED=true`, `AUDIT_ISOLATION_CONFIRMED=true`, `AUDIT_GATE_URL`.

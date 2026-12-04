@@ -92,3 +92,10 @@ export const BUSINESS_STATUS = {
   cerrado_permanente: "Cerrado permanentemente",
   desconocido: "No informado",
 } as const;
+
+/** Nombre visible de la fuente de una búsqueda. */
+export function sourceLabel(id: string): string {
+  if (id === "demo") return "Demo (datos ficticios)";
+  if (id === "osm") return "OpenStreetMap (© colaboradores de OSM)";
+  return "Importados (CSV)";
+}

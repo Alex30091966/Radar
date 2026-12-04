@@ -34,6 +34,10 @@ const schema = z.object({
   EVIDENCE_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(30),
   CSV_MAX_BYTES: z.coerce.number().int().min(1000).max(10_000_000).default(2_000_000),
   CSV_MAX_ROWS: z.coerce.number().int().min(1).max(20_000).default(2000),
+  // Fuente real OpenStreetMap (Overpass): sin clave. Solo en modo real.
+  OSM_ENABLED: z.enum(["true", "false", "1", "0", ""]).optional().transform((v) => v === undefined || v === "" || v === "true" || v === "1"),
+  OSM_OVERPASS_URL: z.string().url().default("https://overpass-api.de/api/interpreter"),
+  OSM_USER_AGENT: z.string().min(3).default("Radar/0.1 (herramienta privada de revision de webs)"),
   // Proveedor de demostración: simula caída del buscador web.
   DEMO_WEBSEARCH_DOWN: boolish,
 });

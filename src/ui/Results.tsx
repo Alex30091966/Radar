@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { api, fmtDate } from "./api";
-import { FINDING_CATEGORY, FINDING_STATUS, LOCATION_MATCH, REVIEW_STATUS, SEARCH_STATUS, WEB_STATUS, sectorLabel } from "@/domain/labels";
+import { FINDING_CATEGORY, FINDING_STATUS, LOCATION_MATCH, REVIEW_STATUS, SEARCH_STATUS, WEB_STATUS, sectorLabel, sourceLabel } from "@/domain/labels";
 
 interface Row {
   id: number;
@@ -91,7 +91,7 @@ export function Results({ id }: { id: number }) {
       <section className="panel">
         <h1>{sectorLabel(s.sector)} en {s.postal_code}</h1>
         <p className="muted small">
-          Fuente: {s.source_id === "demo" ? "Demo (datos ficticios)" : "Importados (CSV)"} · Modo {s.mode === "demo" ? "Demo" : "Datos reales"} · {fmtDate(s.created_at)} · Límite {s.result_limit}
+          Fuente: {sourceLabel(s.source_id)} · Modo {s.mode === "demo" ? "Demo" : "Datos reales"} · {fmtDate(s.created_at)} · Límite {s.result_limit}
         </p>
         <StatusBanner status={s.status} reason={s.status_reason} progress={view.progress} count={view.results.length} />
         {error && <p className="notice warn small">No se pudo actualizar ({error}). Se muestran los últimos resultados válidos.</p>}

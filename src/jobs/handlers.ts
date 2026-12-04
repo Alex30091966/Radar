@@ -40,6 +40,7 @@ export async function runSearchJob(db: DB, job: JobRow): Promise<JobOutcome> {
     setSearchStatus(db, searchId, "fallido", "La fuente seleccionada no está disponible en este modo", true);
     return { status: "fallido", result: null, error: "Fuente no disponible" };
   }
+  if (provider.id === "osm") ensureSource(db, { id: "osm", kind: "provider", label: provider.label, persist: provider.permissions.persist, export: provider.permissions.export, note: provider.permissions.note });
   if (provider.id === "demo") ensureSource(db, { id: "demo", kind: "demo", label: demoProvider.label, persist: true, export: true, note: demoProvider.permissions.note });
 
   const q: SearchQuery = { country: "ES", postalCode: search.postal_code, sector: search.sector as SectorId, limit: search.result_limit };
