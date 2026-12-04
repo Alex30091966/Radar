@@ -4,6 +4,7 @@ import { buildScanQuery, createOsmClient } from "@/scan/osmClient";
 import { detectPresence } from "@/scan/presence";
 import { exclusionReason } from "@/scan/categories";
 import { looseNamePattern } from "@/scan/osmClient";
+import { bestMunicipality, matchMunicipalities, normalizeName } from "@/scan/municipalities";
 import { diagnose } from "@/scan/diagnosis";
 import { openDb, setDbForTests, nowIso } from "@/server/db";
 import { resetConfigForTests } from "@/server/config";
@@ -152,5 +153,51 @@ describe("escaneo de un municipio (cliente OSM simulado)", () => {
     const fetchImpl = (async (url: string) => url.includes("nominatim") ? new Response("", { status: 429 }) : new Response(JSON.stringify({ elements: [] }), { status: 200 })) as unknown as typeof fetch;
     const client = createOsmClient({ overpassEndpoints: ["https://overpass.example/api"], nominatimSearchUrl: "https://nominatim.example/search", userAgent: "t", fetchImpl, retryDelayMs: 0 });
     await expect(client.findMunicipality("Montornès del Vallès")).rejects.toThrow(/no responde/);
+  });
+
+  it("reconoce municipios de Cataluña escritos sin acentos, castellanizados o con una falta", () => {
+    const db = openDb(":memory:");
+    const add = (id: number, name: string, pop: number, alias = "") =>
+      db.prepare("INSERT INTO municipalities (relation_id, name, aliases, norm, lat, lon, population, updated_at) VALUES (?, ?, ?, ?, 41.6, 2.2, ?, ?)")
+        .run(id, name, alias, [name, ...alias.split("|").filter(Boolean)].map(normalizeName).join("|"), pop, nowIso());
+    add(1, "Cardedeu", 18000); add(2, "Sant Feliu de Codines", 6300); add(3, "Montornès del Vallès", 17000);
+    add(4, "Sant Cugat del Vallès", 95000); add(5, "Lleida", 140000, "Lérida"); add(6, "Cardona", 4500); add(7, "Granollers", 62000);
+    const name = (q: string) => bestMunicipality(db, q).place?.name ?? null;
+    expect(name("Cardedeu")).toBe("Cardedeu");
+    expect(name("cardedeu")).toBe("Cardedeu");
+    expect(name("cardedu")).toBe("Cardedeu");
+    expect(name("sant feliu de codinas")).toBe("Sant Feliu de Codines");
+    expect(name("montornes del valles")).toBe("Montornès del Vallès");
+    expect(name("Sant Cugat")).toBe("Sant Cugat del Vallès");
+    expect(name("Lérida")).toBe("Lleida");
+    expect(name("granolers")).toBe("Granollers");
+    expect(name("Madrid")).toBeNull();
+    expect(matchMunicipalities(db, "cardona")[0].row.name).toBe("Cardona");
+  });
+
+  it("con un código postal de fuera de Cataluña lo dice claramente", async () => {
+    const db = openDb(":memory:");
+    const client = createOsmClient({ overpassEndpoints: ["https://o.example/api"], nominatimSearchUrl: "https://nominatim.example/search", userAgent: "t", fetchImpl: (async () => new Response("[]")) as unknown as typeof fetch });
+    const scanId = Number(db.prepare("INSERT INTO scans (query, status, created_at) VALUES (?, 'en_cola', ?)").run("28012", nowIso()).lastInsertRowid);
+    enqueue(db, "search", "scan:28012", { scanId });
+    await runScanJob(db, claimNext(db, ["search"])!, client, 0);
+    expect(scanView(db, scanId)!.scan.status_reason).toMatch(/no es de Cataluña/);
+  });
+
+  it("con un código postal de Cataluña escanea su municipio", async () => {
+    const db = openDb(":memory:");
+    const fetchImpl = (async (url: string) => {
+      if (url.includes("postalcode=08440")) return new Response(JSON.stringify([{ lat: "41.639", lon: "2.358" }]));
+      if (url.includes("/reverse")) return new Response(JSON.stringify({ osm_type: "relation", osm_id: 340990, lat: "41.639", lon: "2.358", name: "Cardedeu", display_name: "Cardedeu", extratags: { population: "18000" } }));
+      return new Response(JSON.stringify({ elements: [{ type: "node", id: 77, lat: 41.64, lon: 2.36, tags: { shop: "bakery", name: "Forn Cardedeu" } }] }));
+    }) as unknown as typeof fetch;
+    const client = createOsmClient({ overpassEndpoints: ["https://o.example/api"], nominatimSearchUrl: "https://nominatim.example/search", userAgent: "t", fetchImpl });
+    const scanId = Number(db.prepare("INSERT INTO scans (query, status, created_at) VALUES (?, 'en_cola', ?)").run("08440", nowIso()).lastInsertRowid);
+    enqueue(db, "search", "scan:08440", { scanId });
+    await runScanJob(db, claimNext(db, ["search"])!, client, 0);
+    const v = scanView(db, scanId)!;
+    expect(v.municipality).toBe("Cardedeu (08440)");
+    expect(v.total).toBe(1);
+    expect((db.prepare("SELECT locality FROM businesses").get() as { locality: string }).locality).toBe("Cardedeu");
   });
 });

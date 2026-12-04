@@ -5,6 +5,7 @@ import { ensureSource, getResolution, upsertBusiness } from "@/server/repo";
 import { enqueue, isCancelRequested, JobCancelled, setProgress, type JobRow } from "@/jobs/queue";
 import { isChain, mapOsmElement, OSM_ATTRIBUTION } from "@/providers/osm";
 import { categorize, exclusionReason, SCAN_SELECTORS } from "./categories";
+import { bestMunicipality, CATALONIA_MUNICIPALITIES_QUERY, listIsFresh, MIN_MUNICIPALITIES, municipalityCount, storeMunicipalities } from "./municipalities";
 import { buildScanQuery, createOsmClient, MunicipalityLookupError, type Place } from "./osmClient";
 
 export interface ScanRow {
@@ -41,9 +42,47 @@ export async function runScanJob(db: DB, job: JobRow, client = osmClientFromConf
   setProgress(db, job.id, "Buscando el municipio");
 
   const coords = scan.query.match(/^@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)$/);
-  let place: Place | null;
+  let place: Place | null = null;
   try {
-    place = coords ? await client.municipalityAt(Number(coords[1]), Number(coords[2])) : await client.findMunicipality(scan.query);
+    const cp = scan.query.trim().match(/^\d{5}$/)?.[0];
+    if (cp) {
+      if (!["08", "17", "25", "43"].includes(cp.slice(0, 2))) {
+        setScan(db, scanId, "no_encontrado", `El código postal ${cp} no es de Cataluña (empiezan por 08, 17, 25 o 43).`, true);
+        return { status: "completado" as const, result: { encontrados: 0 } };
+      }
+      const c0 = await client.postalCodeCenter(cp);
+      const muni = c0 ? await client.municipalityAt(c0.lat, c0.lon) : null;
+      if (!c0 || !muni) {
+        setScan(db, scanId, "no_encontrado", `No se encontró el código postal ${cp} en OpenStreetMap.`, true);
+        return { status: "completado" as const, result: { encontrados: 0 } };
+      }
+      // En ciudades grandes (varios CP) se rastrea solo la zona del código postal.
+      const big = (muni.population ?? 0) > 100_000;
+      const d = 0.012;
+      place = big
+        ? { ...muni, name: `${muni.name} (${cp})`, relationId: null, lat: c0.lat, lon: c0.lon, bbox: [c0.lat - d, c0.lon - d * 1.35, c0.lat + d, c0.lon + d * 1.35] }
+        : { ...muni, name: `${muni.name} (${cp})` };
+    } else if (coords) {
+      place = await client.municipalityAt(Number(coords[1]), Number(coords[2]));
+    } else {
+      // Lista local de los 947 municipios de Cataluña: se descarga una vez y se renueva cada 90 días.
+      if (!listIsFresh(db)) {
+        setProgress(db, job.id, "Cargando la lista de municipios de Cataluña");
+        const list = await client.overpass(CATALONIA_MUNICIPALITIES_QUERY, { nonEmpty: true });
+        if (!("error" in list)) storeMunicipalities(db, list.elements);
+      }
+      if (municipalityCount(db) >= MIN_MUNICIPALITIES) {
+        const m = bestMunicipality(db, scan.query);
+        if (!m.place) {
+          const hint = m.suggestions.length ? ` ¿Quisiste decir ${m.suggestions.map((n) => `«${n}»`).join(", ")}?` : " Revisa el nombre (por ejemplo, «Montornès del Vallès»).";
+          setScan(db, scanId, "no_encontrado", `«${scan.query}» no coincide con ningún municipio de Cataluña.${hint}`, true);
+          return { status: "completado" as const, result: { encontrados: 0 } };
+        }
+        place = m.place;
+      } else {
+        place = await client.findMunicipality(scan.query);
+      }
+    }
   } catch (e) {
     if (!(e instanceof MunicipalityLookupError)) throw e;
     setScan(db, scanId, "fallido", e.message, true);
@@ -101,7 +140,7 @@ export async function runScanJob(db: DB, job: JobRow, client = osmClientFromConf
     if (seen.has(key)) continue;
     seen.add(key);
     if (added >= c.SCAN_MAX_BUSINESSES) break;
-    b.locality ??= place.name;
+    b.locality ??= place.name.replace(/ \(\d{5}\)$/, "");
     const lat = el.lat ?? el.center?.lat ?? null;
     const lon = el.lon ?? el.center?.lon ?? null;
     const kept = Object.fromEntries(Object.entries(tags).filter(([k]) => KEEP_TAGS.includes(k)));

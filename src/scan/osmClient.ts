@@ -147,6 +147,19 @@ export function createOsmClient(o: OsmClientOptions) {
       return Array.isArray(rows) && rows.length ? pick(rows) : null;
     },
 
+    /** Centro de un código postal (Nominatim). */
+    async postalCodeCenter(cp: string): Promise<{ lat: number; lon: number } | null> {
+      const u = new URL(o.nominatimSearchUrl);
+      u.searchParams.set("postalcode", cp);
+      u.searchParams.set("countrycodes", "es");
+      u.searchParams.set("format", "jsonv2");
+      u.searchParams.set("limit", "1");
+      const rows = await nominatim(u);
+      const r = Array.isArray(rows) ? rows[0] : null;
+      const lat = Number(r?.lat), lon = Number(r?.lon);
+      return r && inSpain(lat, lon) ? { lat, lon } : null;
+    },
+
     async municipalityAt(lat: number, lon: number): Promise<Place | null> {
       if (!inSpain(lat, lon)) return null;
       const u = new URL(o.nominatimSearchUrl.replace(/\/search\/?$/, "/reverse"));

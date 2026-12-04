@@ -64,3 +64,4 @@ Revisión de alex. Si da clave de Google Places y acepta términos: implementar
 - 2026-12-04 21h: «sant feliu de codinas» daba «no encontrado» (Nominatim no corrige faltas). Añadido: búsqueda aproximada del término municipal en Overpass (vocales/acentos/ny/l·l) y fallo claro si Nominatim no responde.
 - 21h: nombres con una letra de menos/más («cardedu» → Cardedeu). Dominios inexistentes ya no salen en rojo en PowerShell.
 - 21h: alex: Radar es solo para Cataluña. Búsqueda de municipios limitada a Cataluña (viewbox Nominatim + área ES-CT en Overpass).
+- 21h10: alex: vale municipio O código postal, toda Cataluña. Hecho: lista local de los 947 municipios (OSM, se descarga una vez) con coincidencia aproximada y autocompletado; CP de Cataluña → su municipio (en ciudades >100k solo la zona del CP). Siguiente: segunda fuente gratuita Overture Maps (alex quiere «buscar en Google u otros medios»; Google gratis no es posible).
