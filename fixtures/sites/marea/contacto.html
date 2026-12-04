@@ -1,0 +1,11 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{NOMBRE}}</title></head><body><h1>Contacto</h1>
+<p>Escríbenos: <a href="mailto:{{CORREO}}">{{CORREO}}</a> · Teléfono <a href="tel:{{TEL_HREF}}">{{TELEFONO}}</a></p>
+<p>Responsable de sala: <a href="mailto:lucia.perez@marea.radar.test">lucia.perez@marea.radar.test</a></p>
+<div><form action="/enviar" method="post">
+  <label>Nombre <input type="text" name="nombre"></label>
+  <label>Correo <input type="email" name="correo"></label>
+  <label>Mensaje <textarea name="mensaje"></textarea></label>
+  <label><input type="checkbox" name="publi" checked> Quiero recibir publicidad y comunicaciones comerciales</label>
+  <button type="submit">Enviar</button>
+</form></div>
+</body></html>

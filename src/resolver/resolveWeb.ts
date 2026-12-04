@@ -1,0 +1,289 @@
+import type { DB } from "@/server/db";
+import type { WebSearchProvider } from "@/providers/types";
+import type { GateFetchResult } from "@/net/fetchViaGate";
+import { classifyUrl, URL_KIND_LABEL } from "./classifyUrl";
+import { hasForm, links, pageTitle, visibleText, EMAIL_IN_TEXT } from "./html";
+import { addressKey, isRoleEmail, nameTokens, normalizeEmail, normalizePhone, stripAccents } from "@/domain/normalize";
+import {
+  getBusiness,
+  listCandidates,
+  saveCandidate,
+  saveResolution,
+  upsertContact,
+  getSource,
+  WEB_SOURCE_ID,
+  type BusinessRow,
+} from "@/server/repo";
+import type { WebStatus } from "@/domain/labels";
+
+export type Fetcher = (url: string) => Promise<GateFetchResult>;
+
+export interface ResolveDeps {
+  db: DB;
+  webSearch: WebSearchProvider | null;
+  /** null si las visitas a webs están deshabilitadas en este entorno. */
+  fetcher: Fetcher | null;
+  fetchDisabledReason?: string;
+}
+
+interface Signal {
+  tipo: "telefono" | "direccion" | "codigo_postal" | "nombre" | "enlace_fuente";
+  detalle: string;
+  peso: number;
+}
+
+interface Consulted {
+  fuente: string;
+  resultado: string;
+  fecha: string;
+}
+
+export interface ResolveResult {
+  status: WebStatus;
+  officialUrl: string | null;
+  locationUrl: string | null;
+  reason: string;
+}
+
+const now = () => new Date().toISOString();
+
+/** Señales de pertenencia de una página al negocio. Un nombre parecido solo pesa 1. */
+export function scorePage(b: Pick<BusinessRow, "name" | "phone_raw" | "address" | "postal_code">, html: string): { score: number; signals: Signal[] } {
+  const text = visibleText(html);
+  const textNorm = stripAccents(text.toLowerCase());
+  const signals: Signal[] = [];
+  const phone = b.phone_raw ? normalizePhone(b.phone_raw) : null;
+  if (phone) {
+    const digits = phone.slice(3);
+    const pageDigits = text.replace(/[^\d]/g, " ") + " " + html.replace(/[^\d]/g, "");
+    const telLinks = links(html, "http://x.invalid/").filter((l) => l.href.startsWith("tel:")).map((l) => normalizePhone(l.href.slice(4)));
+    if (telLinks.includes(phone) || pageDigits.replace(/\s/g, "").includes(digits)) {
+      signals.push({ tipo: "telefono", detalle: `El teléfono ${b.phone_raw} aparece en la página`, peso: 3 });
+    }
+  }
+  if (b.address) {
+    const ak = addressKey(b.address);
+    const pageAk = addressKey(text);
+    if (ak && pageAk.includes(ak)) signals.push({ tipo: "direccion", detalle: `La dirección «${b.address}» aparece en la página`, peso: 3 });
+  }
+  if (b.postal_code && text.includes(b.postal_code)) signals.push({ tipo: "codigo_postal", detalle: `El código postal ${b.postal_code} aparece en la página`, peso: 1 });
+  const tokens = nameTokens(b.name.replace(/\(fictici[oa]\)/i, ""));
+  const title = stripAccents(pageTitle(html).toLowerCase());
+  if (tokens.length && tokens.every((t) => title.includes(t) || textNorm.includes(t))) {
+    signals.push({ tipo: "nombre", detalle: "El nombre comercial coincide con el de la página", peso: 1 });
+  }
+  return { score: signals.reduce((s, x) => s + x.peso, 0), signals };
+}
+
+/** Atribución: teléfono o dirección coincidentes, junto al nombre. */
+function decide(signals: Signal[]): "aceptado" | "dudoso" | "descartado" {
+  const has = (t: Signal["tipo"]) => signals.some((s) => s.tipo === t);
+  if ((has("telefono") || has("direccion")) && has("nombre")) return "aceptado";
+  if (has("telefono") && has("direccion")) return "aceptado";
+  if (has("nombre") || has("telefono") || has("direccion")) return "dudoso";
+  return "descartado";
+}
+
+export async function resolveBusinessWeb(deps: ResolveDeps, businessId: number): Promise<ResolveResult> {
+  const { db } = deps;
+  const b = getBusiness(db, businessId);
+  if (!b) throw new Error("Negocio no encontrado");
+  const consulted: Consulted[] = [];
+  let incompleteReason: string | null = null;
+
+  // 1) Enlace aportado por la fuente.
+  const candidateUrls = new Map<string, "fuente" | "buscador" | "manual">();
+  if (b.source_url) {
+    const kind = classifyUrl(b.source_url);
+    if (kind === "web") candidateUrls.set(b.source_url, "fuente");
+    else {
+      saveCandidate(db, {
+        business_id: b.id, url: b.source_url, origin: "fuente", url_kind: kind, signals: [], score: 0,
+        decision: "descartado", decision_reason: `${URL_KIND_LABEL[kind]}: no cuenta por sí solo como web oficial`, decided_by: "automatico",
+      });
+    }
+    consulted.push({ fuente: `Enlace de la fuente (${b.source_label})`, resultado: URL_KIND_LABEL[kind], fecha: now() });
+  } else {
+    consulted.push({ fuente: `Fuente (${b.source_label})`, resultado: "No aporta enlace web", fecha: now() });
+  }
+
+  // 2) Decisiones manuales previas: se respetan siempre.
+  const manual = listCandidates(db, b.id).filter((c) => c.decided_by === "manual");
+  const manualAccepted = manual.find((c) => c.decision === "aceptado");
+  const manualRejected = new Set(manual.filter((c) => c.decision === "descartado").map((c) => c.url));
+
+  // 3) Buscador web permitido (si existe y no hay decisión manual de aceptación).
+  if (!manualAccepted) {
+    if (deps.webSearch) {
+      const r = await deps.webSearch.find({ name: b.name, locality: b.locality, postalCode: b.postal_code, phone: b.phone_raw });
+      if (r.kind === "no_disponible") {
+        incompleteReason = r.reason;
+        consulted.push({ fuente: deps.webSearch.label, resultado: `No disponible: ${r.reason}`, fecha: now() });
+      } else {
+        consulted.push({ fuente: deps.webSearch.label, resultado: `${r.urls.length} candidato(s)`, fecha: now() });
+        for (const u of r.urls.slice(0, 3)) if (!candidateUrls.has(u) && classifyUrl(u) === "web") candidateUrls.set(u, "buscador");
+      }
+    } else {
+      consulted.push({ fuente: "Buscador web", resultado: "No hay buscador permitido configurado", fecha: now() });
+    }
+  }
+
+  // 4) Contraste de candidatos visitando la página.
+  let accepted: { url: string; locationUrl: string | null; html: string } | null = null;
+  let anyDoubtful = false;
+  let inaccessible: string | null = null;
+
+  const toCheck: [string, "fuente" | "buscador" | "manual"][] = manualAccepted
+    ? [[manualAccepted.url, "manual"]]
+    : [...candidateUrls.entries()].filter(([u]) => !manualRejected.has(u));
+
+  for (const [url, origin] of toCheck) {
+    if (!deps.fetcher) {
+      if (manualAccepted) {
+        accepted = { url, locationUrl: null, html: "" };
+      } else {
+        anyDoubtful = true;
+        saveCandidate(db, {
+          business_id: b.id, url, origin, url_kind: "web", signals: [], score: 0, decision: "dudoso",
+          decision_reason: `No se pudo contrastar: ${deps.fetchDisabledReason ?? "visitas deshabilitadas"}`, decided_by: "automatico",
+        });
+      }
+      continue;
+    }
+    let res = await deps.fetcher(url);
+    if (!res.ok && !res.blocked && (res.status === null || res.status >= 500)) res = await deps.fetcher(url); // un único reintento
+    consulted.push({ fuente: `Visita a ${url}`, resultado: res.ok ? `HTTP ${res.status}` : `${res.error ?? `HTTP ${res.status}`}`, fecha: now() });
+    if (!res.ok) {
+      const err = res.error ?? `HTTP ${res.status}`;
+      if (manualAccepted) {
+        inaccessible = `${err} en 2 intentos`;
+        accepted = { url, locationUrl: null, html: "" };
+      } else {
+        anyDoubtful = true;
+        saveCandidate(db, {
+          business_id: b.id, url, origin, url_kind: "web", signals: [], score: 0, decision: "dudoso",
+          decision_reason: `No se pudo visitar para contrastar (${err})`, decided_by: "automatico",
+        });
+      }
+      continue;
+    }
+    let { score, signals } = scorePage(b, res.body);
+    let locationUrl: string | null = null;
+    // Sucursales: buscar una página de ubicación con la dirección de este negocio.
+    if (!signals.some((s) => s.tipo === "direccion") && b.address) {
+      const locLinks = links(res.body, res.finalUrl)
+        .filter((l) => /centro|sucursal|local|tienda|ubicaci|sede/i.test(l.href + " " + l.text))
+        .filter((l) => sameSite(l.href, res.finalUrl))
+        .slice(0, 6);
+      for (const l of locLinks) {
+        const lr = await deps.fetcher(l.href);
+        if (!lr.ok) continue;
+        const s2 = scorePage(b, lr.body);
+        if (s2.signals.some((s) => s.tipo === "direccion")) {
+          locationUrl = lr.finalUrl;
+          signals = [...signals, ...s2.signals.filter((s) => s.tipo === "direccion").map((s) => ({ ...s, detalle: `${s.detalle} (página de la sucursal)` }))];
+          score += 3;
+          break;
+        }
+      }
+    }
+    const decision = manualAccepted ? "aceptado" : decide(signals);
+    saveCandidate(db, {
+      business_id: b.id, url, origin, url_kind: "web", signals, score, decision,
+      decision_reason:
+        decision === "aceptado"
+          ? manualAccepted ? "Decisión manual previa" : "Coinciden nombre y teléfono o dirección"
+          : decision === "dudoso"
+            ? "Hay coincidencias parciales, pero no bastan para atribuirla"
+            : "No coinciden teléfono, dirección ni nombre: probablemente es otro negocio",
+      decided_by: manualAccepted ? "manual" : "automatico",
+    });
+    if (decision === "aceptado" && !accepted) accepted = { url, locationUrl, html: res.body };
+    if (decision === "dudoso") anyDoubtful = true;
+  }
+
+  // 5) Estado final.
+  let result: ResolveResult;
+  if (accepted && inaccessible) {
+    result = { status: "inaccesible", officialUrl: accepted.url, locationUrl: null, reason: `Web atribuida, pero no respondió: ${inaccessible}` };
+  } else if (accepted) {
+    result = {
+      status: "encontrada",
+      officialUrl: accepted.url,
+      locationUrl: accepted.locationUrl,
+      reason: manualAccepted ? "Confirmada manualmente por el usuario" : "Atribución respaldada por las señales registradas",
+    };
+  } else if (anyDoubtful) {
+    result = { status: "sin_verificar", officialUrl: null, locationUrl: null, reason: "Existe al menos un candidato, pero falta evidencia de que pertenezca al negocio" };
+  } else if (incompleteReason) {
+    result = { status: "incompleta", officialUrl: null, locationUrl: null, reason: incompleteReason };
+  } else if (!deps.webSearch && candidateUrls.size === 0 && deps.fetcher === null) {
+    result = { status: "incompleta", officialUrl: null, locationUrl: null, reason: "No hay buscador web permitido configurado y la fuente no aporta web" };
+  } else {
+    result = { status: "sin_web", officialUrl: null, locationUrl: null, reason: "La búsqueda prevista terminó sin un candidato atribuible" };
+  }
+  saveResolution(db, {
+    business_id: b.id,
+    status: result.status,
+    official_url: result.officialUrl,
+    location_url: result.locationUrl,
+    reason: result.reason,
+    last_error: inaccessible,
+    sources: consulted,
+  });
+
+  // 6) Contactos publicados en la web oficial (portada y página de contacto).
+  if (result.status === "encontrada" && deps.fetcher && accepted) {
+    await collectWebContacts(deps, b, accepted.url, accepted.html, accepted.locationUrl);
+  }
+  return result;
+}
+
+function sameSite(a: string, b: string) {
+  try {
+    return new URL(a).host === new URL(b).host;
+  } catch {
+    return false;
+  }
+}
+
+async function collectWebContacts(deps: ResolveDeps, b: BusinessRow, url: string, homeHtml: string, locationUrl: string | null) {
+  const { db } = deps;
+  const allowExport = !!getSource(db, WEB_SOURCE_ID)?.allow_export;
+  const pages: { url: string; html: string }[] = [{ url, html: homeHtml }];
+  if (locationUrl && deps.fetcher) {
+    const r = await deps.fetcher(locationUrl);
+    if (r.ok) pages.push({ url: r.finalUrl, html: r.body });
+  }
+  const contactLink = links(homeHtml, url).find((l) => /contact/i.test(l.text + " " + l.href) && sameSite(l.href, url));
+  if (contactLink && deps.fetcher) {
+    const r = await deps.fetcher(contactLink.href);
+    if (r.ok) pages.push({ url: r.finalUrl, html: r.body });
+  }
+  const officialHost = new URL(url).hostname.replace(/^www\./, "");
+  for (const p of pages) {
+    const ls = links(p.html, p.url);
+    for (const l of ls) {
+      if (l.href.toLowerCase().startsWith("tel:")) {
+        const n = normalizePhone(l.href.slice(4));
+        if (n) upsertContact(db, { businessId: b.id, kind: "telefono", raw: l.href.slice(4), normalized: n, sourceLabel: "Web oficial", sourceUrl: p.url, origin: "observado", verification: "verificado_en_web", allowExport });
+      }
+    }
+    const emails = new Set<string>();
+    for (const l of ls) if (l.href.toLowerCase().startsWith("mailto:")) emails.add(l.href);
+    for (const m of visibleText(p.html).match(EMAIL_IN_TEXT) ?? []) emails.add(m);
+    for (const e of emails) {
+      const n = normalizeEmail(e);
+      if (!n) continue;
+      const domain = n.split("@")[1];
+      // Solo buzones de empresa: rol comercial reconocible y dominio del negocio.
+      // Nunca se adivinan correos ni se guardan direcciones personales de empleados.
+      if (!isRoleEmail(n) || !(domain === officialHost || domain.endsWith(`.${officialHost}`))) continue;
+      upsertContact(db, { businessId: b.id, kind: "correo", raw: e.replace(/^mailto:/i, ""), normalized: n, sourceLabel: "Web oficial", sourceUrl: p.url, origin: "observado", verification: "verificado_en_web", allowExport });
+    }
+    if (hasForm(p.html)) {
+      // Solo se guarda la URL del formulario: nunca se rellena ni se envía.
+      upsertContact(db, { businessId: b.id, kind: "formulario", raw: p.url, normalized: p.url, sourceLabel: "Web oficial", sourceUrl: p.url, origin: "observado", verification: "verificado_en_web", allowExport });
+    }
+  }
+}

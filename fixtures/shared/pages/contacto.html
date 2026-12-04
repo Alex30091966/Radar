@@ -1,0 +1,15 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Contacto · {{NOMBRE}}</title></head>
+<body><h1>Contacto</h1>
+<p>Teléfono: <a href="tel:{{TEL_HREF}}">{{TELEFONO}}</a></p>
+<p>Correo: <a href="mailto:{{CORREO}}">{{CORREO}}</a></p>
+<div class="bloque-formulario">
+<form action="/enviar" method="post">
+  <label>Nombre <input type="text" name="nombre"></label>
+  <label>Correo <input type="email" name="correo"></label>
+  <label>Mensaje <textarea name="mensaje"></textarea></label>
+  <label><input type="checkbox" name="acepto" id="acepto"> He leído la <a href="/privacidad">política de privacidad</a>.</label>
+  <button type="submit">Enviar</button>
+</form>
+<p>Responsable: {{NOMBRE}}. Finalidad: responder a su consulta. Más información en la <a href="/privacidad">política de privacidad</a>.</p>
+</div>
+<p><a href="/">Volver</a></p></body></html>
