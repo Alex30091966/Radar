@@ -11,15 +11,21 @@ Registro para retomar el trabajo desde el último punto (regla de continuidad).
 - Fase 3: importador CSV (validación por fila, duplicados, permisos por fuente) y exportación neutralizada.
 - Fase 4: motor de auditoría Playwright (cookies 5 escenarios, privacidad, aviso legal, funcionamiento,
   contenido), evidencias recortadas con retención, histórico y «Resuelto».
-- Fase 5 (parcial): pasarela de salida propia (DNS+IP al conectar), política de URLs en el navegador,
-  acceso solo local o con sesión firmada, mismo origen en mutaciones, logs saneados.
+- Fase 5: pasarela de salida propia (DNS+IP al conectar, solo 80/443, IPs no públicas bloqueadas),
+  política de URLs en el navegador, acceso solo local o con sesión firmada, mismo origen en mutaciones,
+  logs saneados.
+- Pruebas: `tests/unit.test.ts`, `gate.test.ts`, `api.test.ts`, `flow.test.ts` (17 casos de la sección 9).
+  `npm run typecheck`, `npm run lint` (0 errores), `npm test` (42 pruebas) y `npm run build` pasan.
+- README completo (PowerShell, demo, CSV, interpretación, seguridad, modo real).
+- Fase 7: verificación desde un clon limpio (`npm ci`, `npm run check`).
 
-## Pendiente
-- Pruebas automáticas (vitest) de los 17 casos de la sección 9.
-- Verificar `npm run build` y recorrido completo de la UI.
-- README (PowerShell, demo, CSV, interpretación, modo real).
-- Fase 6: sin fuente real operativa (Google Places requiere cuenta/clave y revisión de términos).
-- Fase 7: instalación limpia.
+## Pendiente (bloqueado por condiciones externas)
+- Fase 6: ninguna fuente real operativa. Google Places requiere cuenta de facturación, clave
+  (`GOOGLE_PLACES_API_KEY`) y aceptar sus términos; el adaptador no está implementado aún.
+- Auditorías de webs reales: requieren red aislada del equipo (VM/contenedor sin acceso a la LAN)
+  y activar `AUDITS_ENABLED=true`, `AUDIT_ISOLATION_CONFIRMED=true`, `AUDIT_GATE_URL`.
+- Arranque en Windows/PowerShell no probado en una máquina Windows real (sí en Linux).
 
 ## Siguiente paso
-Escribir tests en `tests/` y ejecutar `npm run check`.
+Revisión de alex. Si da clave de Google Places y acepta términos: implementar
+`src/providers/googlePlaces.ts` según la interfaz de `src/providers/types.ts`.
