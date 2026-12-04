@@ -33,6 +33,11 @@ Registro para retomar el trabajo desde el último punto (regla de continuidad).
 - Google Places (src/providers/googlePlaces.ts) programado; falta la clave de alex (GOOGLE_PLACES_API_KEY).
 - Ideas pendientes: mostrar el tipo concreto de comercio en vez de «otros»; buscador de webs en modo real.
 
+## 2026-12-04 (17h)
+- alex no quiere pagar (ni Google). Comprobación gratuita de webs (d125978): web de la ficha + dominios
+  probables verificados por la pasarela; «No tiene web» con dominios probados. 08160: 41 negocios, 9 con web.
+- Pendiente: repetir 08170 (Overpass caído); excluir cadenas sin brand:wikidata (p. ej. Restaurant Viena).
+
 ## Siguiente paso
 Revisión de alex. Si da clave de Google Places y acepta términos: implementar
 `src/providers/googlePlaces.ts` según la interfaz de `src/providers/types.ts`.
