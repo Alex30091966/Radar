@@ -60,3 +60,4 @@ Revisión de alex. Si da clave de Google Places y acepta términos: implementar
 - Bar CULIBLANCO: la confirmación manual se hizo desde la app el 2026-12-04 12:44Z (no es fallo del código).
 - Escaneo 3 OK: 18 negocios (OSM tiene pocos comercios con nombre en Montornès). Añadido: fuera servicios municipales con el nombre del pueblo (Ràdio Montornès) y se recomprueban las webs revisadas antes del 2026-12-04 19:00Z (WEB_CHECKER_UPDATED_AT).
 - Escaneo 4: 17 negocios, 2 con web (fsdelpozo.com encontrada). Añadido .cat cuando la ficha no tiene CP; el motivo aclara «con y sin www.».
+- Escaneo 6: 17 negocios, 3 con web (onlyyoumontornes.com), 1 inaccesible (vinyallonga.com 500). Fecha de recomprobación movida a 20:25Z para que Can Campa y los del escaneo 4 prueben .cat.
