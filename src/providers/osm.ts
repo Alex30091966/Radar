@@ -30,20 +30,35 @@ export interface OsmElement {
 export interface OsmOptions {
   /** Servidores Overpass por orden de preferencia; si uno falla o está saturado, se prueba el siguiente. */
   endpoints: string[];
+  /** Nominatim (geocodificador de OSM) para el centro aproximado de un CP; null para no usarlo. */
+  nominatimUrl?: string | null;
   userAgent: string;
   timeoutMs?: number;
   maxBytes?: number;
   fetchImpl?: typeof fetch;
 }
 
-export function buildOverpassQuery(postalCode: string, sector: SectorId, limit: number): string {
+/**
+ * Consulta Overpass. Sin `near`: negocios del sector a menos de 250 m de cualquier elemento con
+ * `addr:postcode`=CP, o dentro de un límite (municipio o zona postal) etiquetado con ese CP.
+ * Con `near` (centro aproximado del CP según Nominatim): negocios en un radio de 1,5 km.
+ * Los que no declaran CP quedan «por verificar»; los que declaran otro CP se descartan después.
+ */
+export function buildOverpassQuery(postalCode: string, sector: SectorId, limit: number, near?: { lat: number; lon: number }): string {
   if (!/^\d{5}$/.test(postalCode)) throw new Error("Código postal no válido");
   const sectors = sector === "todos" ? (Object.keys(SECTOR_TAGS) as Sector[]) : [sector as Sector];
-  const parts = sectors.flatMap((s) =>
-    SECTOR_TAGS[s].map(([k, v]) => `nwr["${k}"="${v}"]["addr:postcode"="${postalCode}"]["name"](area.es);`),
+  const max = Math.min(limit * 4, 400);
+  const sel = (filter: string) => sectors.flatMap((s) => SECTOR_TAGS[s].map(([k, v]) => `nwr["${k}"="${v}"]["name"]${filter};`)).join("");
+  if (near) {
+    if (!Number.isFinite(near.lat) || !Number.isFinite(near.lon)) throw new Error("Coordenadas no válidas");
+    return `[out:json][timeout:60];(${sel(`(around:1500,${near.lat.toFixed(6)},${near.lon.toFixed(6)})`)});out tags center ${max};`;
+  }
+  return (
+    `[out:json][timeout:60];area["ISO3166-1"="ES"][admin_level=2]->.es;` +
+    `nwr["addr:postcode"="${postalCode}"](area.es)->.cp;` +
+    `rel["postal_code"~"(^|[;, ])${postalCode}($|[;, ])"](area.es);map_to_area->.pa;` +
+    `(${sel("(around.cp:250)")}${sel("(area.pa)")});out tags center ${max};`
   );
-  // Margen sobre el límite: luego se descartan duplicados y negocios sin nombre válido.
-  return `[out:json][timeout:25];area["ISO3166-1"="ES"][admin_level=2]->.es;(${parts.join("")});out tags ${Math.min(limit * 3, 300)};`;
 }
 
 function sectorOf(tags: Record<string, string>): Sector | null {
@@ -117,51 +132,101 @@ export function createOsmProvider(opts: OsmOptions): BusinessProvider {
       note: `${OSM_ATTRIBUTION}. Al reutilizar o publicar los datos hay que citar la fuente y respetar la licencia ODbL.`,
     },
     async search(q: SearchQuery): Promise<SearchOutcome> {
-      const body = new URLSearchParams({ data: buildOverpassQuery(q.postalCode, q.sector, q.limit) });
-      let res: Response | null = null;
       const failures: string[] = [];
-      for (const endpoint of opts.endpoints) {
-        let host = endpoint;
-        try { host = new URL(endpoint).host; } catch { /* se informa tal cual */ }
+      const hostOf = (u: string) => { try { return new URL(u).host; } catch { return u; } };
+
+      /** Prueba cada servidor Overpass; un servidor que responde con error (HTML, «runtime error») cuenta como caído. */
+      async function overpass(query: string): Promise<{ elements: OsmElement[]; remark?: string } | null> {
+        const body = new URLSearchParams({ data: query });
+        for (const endpoint of opts.endpoints) {
+          const host = hostOf(endpoint);
+          try {
+            const r = await doFetch(endpoint, {
+              method: "POST",
+              headers: { "content-type": "application/x-www-form-urlencoded", "user-agent": opts.userAgent, accept: "application/json" },
+              body,
+              redirect: "error",
+              signal: AbortSignal.timeout(opts.timeoutMs ?? 70_000),
+            });
+            if (!r.ok) {
+              failures.push(`${host}: ${r.status === 429 || r.status >= 500 ? `saturado o caído (${r.status})` : `respondió ${r.status}`}`);
+              if (r.status !== 429 && r.status < 500) return null; // error de la consulta: otro servidor daría lo mismo
+              continue;
+            }
+            const text = await r.text();
+            if (text.length > (opts.maxBytes ?? 8_000_000)) { failures.push(`${host}: respuesta demasiado grande`); return null; }
+            let data: { elements?: OsmElement[]; remark?: string };
+            try {
+              data = JSON.parse(text);
+            } catch {
+              const m = text.match(/runtime error[^<]{0,120}|too many requests|timeout[^<]{0,60}/i);
+              failures.push(`${host}: error del servidor${m ? ` («${m[0].trim()}»)` : ""}`);
+              continue;
+            }
+            const elements = Array.isArray(data.elements) ? data.elements : [];
+            if (data.remark && /runtime error|out of memory/i.test(data.remark) && elements.length === 0) {
+              failures.push(`${host}: error del servidor («${data.remark.slice(0, 120)}»)`);
+              continue;
+            }
+            return { elements, remark: data.remark };
+          } catch {
+            failures.push(`${host}: sin conexión`);
+          }
+        }
+        return null;
+      }
+
+      /** Centro aproximado del CP (Nominatim), solo si Overpass no encontró nada por CP. */
+      async function postcodeCenter(): Promise<{ lat: number; lon: number } | null> {
+        if (!opts.nominatimUrl) return null;
+        const u = new URL(opts.nominatimUrl);
+        u.searchParams.set("postalcode", q.postalCode);
+        u.searchParams.set("countrycodes", "es");
+        u.searchParams.set("format", "jsonv2");
+        u.searchParams.set("limit", "1");
         try {
-          const r = await doFetch(endpoint, {
-            method: "POST",
-            headers: { "content-type": "application/x-www-form-urlencoded", "user-agent": opts.userAgent, accept: "application/json" },
-            body,
-            redirect: "error",
-            signal: AbortSignal.timeout(opts.timeoutMs ?? 40_000),
-          });
-          if (r.ok) { res = r; break; }
-          failures.push(`${host}: ${r.status === 429 || r.status >= 500 ? `saturado o caído (${r.status})` : `respondió ${r.status}`}`);
-          if (r.status !== 429 && r.status < 500) break; // error de la consulta: otro servidor daría lo mismo
+          const r = await doFetch(u.toString(), { headers: { "user-agent": opts.userAgent, accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(15_000) });
+          if (!r.ok) { failures.push(`${u.host}: respondió ${r.status}`); return null; }
+          const arr = JSON.parse(await r.text()) as { lat?: string; lon?: string }[];
+          const lat = Number(arr[0]?.lat), lon = Number(arr[0]?.lon);
+          // Dentro de España (península, Baleares, Canarias, Ceuta y Melilla).
+          if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < 27 || lat > 44.5 || lon < -18.5 || lon > 4.5) return null;
+          return { lat, lon };
         } catch {
-          failures.push(`${host}: sin conexión`);
+          failures.push(`${u.host}: sin conexión`);
+          return null;
         }
       }
-      if (!res) return { kind: "no_disponible", reason: `OpenStreetMap no disponible ahora (${failures.join("; ")}); vuelve a intentarlo en unos minutos` };
-      const text = await res.text();
-      if (text.length > (opts.maxBytes ?? 5_000_000)) return { kind: "no_disponible", reason: "Respuesta de OpenStreetMap demasiado grande" };
-      let data: { elements?: OsmElement[]; remark?: string };
-      try {
-        data = JSON.parse(text);
-      } catch {
-        return { kind: "no_disponible", reason: "Respuesta de OpenStreetMap no válida" };
+
+      let data = await overpass(buildOverpassQuery(q.postalCode, q.sector, q.limit));
+      if (!data) return { kind: "no_disponible", reason: `OpenStreetMap no disponible ahora (${failures.join("; ")}); vuelve a intentarlo en unos minutos` };
+      let usedCenter = false;
+      if (data.elements.length === 0) {
+        const center = await postcodeCenter();
+        if (center) {
+          const d2 = await overpass(buildOverpassQuery(q.postalCode, q.sector, q.limit, center));
+          if (d2) { data = d2; usedCenter = true; }
+        }
       }
+
       const seen = new Set<string>();
-      const businesses: SourceBusiness[] = [];
-      for (const el of data.elements ?? []) {
+      const exact: SourceBusiness[] = [];
+      const near: SourceBusiness[] = [];
+      for (const el of data.elements) {
         const b = mapOsmElement(el);
-        if (!b || b.postalCode !== q.postalCode) continue;
+        if (!b) continue;
+        if (b.postalCode && b.postalCode !== q.postalCode) continue; // declara otro CP
         const key = `${b.name.toLowerCase()}|${(b.address ?? "").toLowerCase()}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        businesses.push(b);
-        if (businesses.length >= q.limit) break;
+        (b.postalCode === q.postalCode ? exact : near).push(b);
       }
-      const partialReason = data.remark && /timed out|runtime error/i.test(data.remark)
-        ? "OpenStreetMap cortó la consulta antes de terminar; puede haber más negocios"
-        : undefined;
-      return { kind: "ok", businesses, partialReason };
+      const businesses = [...exact, ...near].slice(0, q.limit);
+      const reasons: string[] = [];
+      if (near.length) reasons.push(`${Math.min(near.length, Math.max(0, q.limit - exact.length))} negocio(s) cercanos sin CP declarado en OpenStreetMap: CP por verificar`);
+      if (usedCenter) reasons.push("Zona aproximada: radio de 1,5 km alrededor del centro del CP");
+      if (data.remark && /timed out/i.test(data.remark)) reasons.push("OpenStreetMap cortó la consulta antes de terminar; puede haber más negocios");
+      return { kind: "ok", businesses, partialReason: reasons.length ? reasons.join(" · ") : undefined };
     },
   };
 }

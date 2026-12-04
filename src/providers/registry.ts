@@ -25,7 +25,7 @@ export function listProviders(): ProviderInfo[] {
 export function getProvider(db: DB, id: string): BusinessProvider | null {
   const c = getConfig();
   if (id === "demo" && c.APP_MODE === "demo") return demoProvider;
-  if (id === "osm" && c.APP_MODE === "real" && c.OSM_ENABLED) return createOsmProvider({ endpoints: c.OSM_OVERPASS_URL, userAgent: c.OSM_USER_AGENT });
+  if (id === "osm" && c.APP_MODE === "real" && c.OSM_ENABLED) return createOsmProvider({ endpoints: c.OSM_OVERPASS_URL, nominatimUrl: c.NOMINATIM_URL, userAgent: c.OSM_USER_AGENT });
   if (id === "csv") return createCsvProvider(db);
   return null;
 }

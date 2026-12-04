@@ -7,6 +7,7 @@ const sample = {
     { type: "way", id: 2, tags: { shop: "hairdresser", name: "Peluquería Real Uno", "addr:street": "Calle Mayor", "addr:housenumber": "5", "addr:postcode": "28012" } },
     { type: "node", id: 3, tags: { shop: "hairdresser", name: "Otra CP", "addr:postcode": "28013" } },
     { type: "node", id: 4, tags: { shop: "hairdresser" } },
+    { type: "node", id: 6, tags: { shop: "hairdresser", name: "Cercana sin CP" } },
     { type: "node", id: 5, tags: { amenity: "dentist", name: "Clínica Dos", "addr:postcode": "28012", website: "javascript:alert(1)" } },
   ],
 };
@@ -23,7 +24,9 @@ function fakeFetch(status: number, body: unknown) {
 describe("fuente OpenStreetMap", () => {
   it("construye la consulta solo con CP válido y etiquetas del sector", () => {
     const q = buildOverpassQuery("28012", "peluquerias", 20);
-    expect(q).toContain('["shop"="hairdresser"]["addr:postcode"="28012"]');
+    expect(q).toContain('nwr["addr:postcode"="28012"](area.es)->.cp');
+    expect(q).toContain('nwr["shop"="hairdresser"]["name"](around.cp:250)');
+    expect(buildOverpassQuery("08170", "peluquerias", 20, { lat: 41.54, lon: 2.26 })).toContain("around:1500,41.540000,2.260000");
     expect(q).not.toContain("dentist");
     expect(buildOverpassQuery("28012", "todos", 20)).toContain("dentist");
     expect(() => buildOverpassQuery('28012"];out;', "peluquerias", 20)).toThrow();
@@ -42,7 +45,9 @@ describe("fuente OpenStreetMap", () => {
     const r = await p.search({ country: "ES", postalCode: "28012", sector: "todos", limit: 20 });
     expect(r.kind).toBe("ok");
     if (r.kind !== "ok") return;
-    expect(r.businesses.map((b) => b.name)).toEqual(["Peluquería Real Uno", "Clínica Dos"]);
+    expect(r.businesses.map((b) => b.name)).toEqual(["Peluquería Real Uno", "Clínica Dos", "Cercana sin CP"]);
+    expect(r.businesses[2].postalCode).toBeNull();
+    expect(r.partialReason).toMatch(/por verificar/);
     expect((calls[0].init.headers as Record<string, string>)["user-agent"]).toBe("Radar/test");
   });
 
@@ -60,5 +65,35 @@ describe("fuente OpenStreetMap", () => {
     const r = await p.search({ country: "ES", postalCode: "28012", sector: "peluquerias", limit: 5 });
     expect(r.kind).toBe("ok");
     expect(n).toBe(2);
+  });
+
+  it("un servidor que responde HTML o runtime error se trata como caído", async () => {
+    let n = 0;
+    const f = (async () => {
+      n++;
+      if (n === 1) return new Response("<html><p>runtime error: open64 failed</p></html>", { status: 200 });
+      if (n === 2) return new Response(JSON.stringify({ elements: [], remark: "runtime error: something" }), { status: 200 });
+      return new Response(JSON.stringify(sample), { status: 200 });
+    }) as unknown as typeof fetch;
+    const p = createOsmProvider({ endpoints: ["https://a.example/", "https://b.example/", "https://c.example/"], userAgent: "t", fetchImpl: f });
+    const r = await p.search({ country: "ES", postalCode: "28012", sector: "peluquerias", limit: 5 });
+    expect(r.kind).toBe("ok");
+    expect(n).toBe(3);
+  });
+
+  it("si no hay nada por CP usa el centro aproximado de Nominatim", async () => {
+    const urls: string[] = [];
+    const f = (async (url: string, init?: RequestInit) => {
+      urls.push(url);
+      if (url.startsWith("https://nom.example/")) return new Response(JSON.stringify([{ lat: "41.54", lon: "2.26" }]), { status: 200 });
+      const q = new URLSearchParams(String(init?.body)).get("data") ?? "";
+      if (q.includes("around:1500")) return new Response(JSON.stringify({ elements: [{ type: "node", id: 9, tags: { shop: "hairdresser", name: "Peluquería Cerca" } }] }), { status: 200 });
+      return new Response(JSON.stringify({ elements: [] }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const p = createOsmProvider({ endpoints: ["https://a.example/"], nominatimUrl: "https://nom.example/search", userAgent: "t", fetchImpl: f });
+    const r = await p.search({ country: "ES", postalCode: "08170", sector: "peluquerias", limit: 5 });
+    expect(r.kind === "ok" && r.businesses.map((b) => b.name)).toEqual(["Peluquería Cerca"]);
+    expect(r.kind === "ok" && r.partialReason).toMatch(/1,5 km/);
+    expect(urls.some((u) => u.includes("postalcode=08170"))).toBe(true);
   });
 });

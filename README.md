@@ -236,8 +236,9 @@ el siguiente). Condiciones y límites:
 
 - Datos bajo licencia **ODbL**: se guardan y exportan, pero al reutilizarlos o
   publicarlos hay que citar «© colaboradores de OpenStreetMap».
-- Solo aparecen negocios con `addr:postcode` igual al CP buscado: los que en OSM no
-  tienen CP no salen. La cobertura depende de lo que hayan mapeado los voluntarios.
+- Primero salen los negocios con `addr:postcode` igual al CP (CP declarado). Después, los
+  cercanos a direcciones con ese CP o dentro de un municipio con ese CP, o en 1,5 km del
+  centro del CP (Nominatim): esos quedan «CP por verificar». Los que declaran otro CP no salen.
 - OSM no confirma si un negocio sigue abierto (estado «desconocido»).
 - Servidor público de uso razonable: si responde «saturado», espera unos minutos.
 

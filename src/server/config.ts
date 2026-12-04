@@ -38,9 +38,10 @@ const schema = z.object({
   OSM_ENABLED: z.enum(["true", "false", "1", "0", ""]).optional().transform((v) => v === undefined || v === "" || v === "true" || v === "1"),
   OSM_OVERPASS_URL: z
     .string()
-    .default("https://overpass-api.de/api/interpreter,https://overpass.private.coffee/api/interpreter,https://overpass.kumi.systems/api/interpreter")
+    .default("https://overpass-api.de/api/interpreter,https://overpass.private.coffee/api/interpreter,https://overpass.kumi.systems/api/interpreter,https://maps.mail.ru/osm/tools/overpass/api/interpreter")
     .transform((v) => v.split(",").map((s) => s.trim()).filter(Boolean))
     .pipe(z.array(z.string().url().refine((u) => u.startsWith("https://"), "Solo https")).min(1)),
+  NOMINATIM_URL: z.string().url().refine((u) => u.startsWith("https://"), "Solo https").default("https://nominatim.openstreetmap.org/search"),
   OSM_USER_AGENT: z.string().min(3).default("Radar/0.1 (herramienta privada de revision de webs)"),
   // Proveedor de demostración: simula caída del buscador web.
   DEMO_WEBSEARCH_DOWN: boolish,
