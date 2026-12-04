@@ -19,7 +19,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <header className="top">
           <Link href="/" className="brand">Radar</Link>
           <nav>
-            <Link href="/">Buscar</Link>
+            <Link href="/">Escáner</Link>
+            <Link href="/codigo-postal">Por código postal</Link>
             <Link href="/importar">Importar CSV</Link>
           </nav>
           <span className={`mode ${c.APP_MODE === "real" ? "real" : ""}`} title="Modo activo">

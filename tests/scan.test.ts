@@ -1,0 +1,95 @@
+import { describe, it, expect, beforeAll } from "vitest";
+import { categorize } from "@/scan/categories";
+import { buildScanQuery, createOsmClient } from "@/scan/osmClient";
+import { detectPresence } from "@/scan/presence";
+import { diagnose } from "@/scan/diagnosis";
+import { openDb, setDbForTests, nowIso } from "@/server/db";
+import { resetConfigForTests } from "@/server/config";
+import { enqueue, claimNext } from "@/jobs/queue";
+import { runScanJob } from "@/scan/scanJob";
+import { scanView } from "@/scan/scanView";
+
+describe("categorías", () => {
+  it("clasifica por etiquetas OSM", () => {
+    expect(categorize({ amenity: "dentist" })).toBe("dentistas");
+    expect(categorize({ healthcare: "physiotherapist" })).toBe("fisioterapia");
+    expect(categorize({ shop: "beauty" })).toBe("estetica");
+    expect(categorize({ office: "estate_agent" })).toBe("inmobiliarias");
+    expect(categorize({ office: "accountant" })).toBe("asesorias");
+    expect(categorize({ shop: "bakery" })).toBe("tiendas");
+    expect(categorize({ craft: "carpenter" })).toBe("talleres");
+  });
+  it("consulta por término municipal o por caja", () => {
+    const base = { name: "X", displayName: "X", lat: 41.54, lon: 2.26, bbox: null, population: null };
+    expect(buildScanQuery({ ...base, relationId: 343000 }, ['["shop"]'], 100)).toContain("area(id:3600343000)");
+    expect(buildScanQuery({ ...base, relationId: null }, ['["shop"]'], 100)).toContain("[bbox:");
+  });
+});
+
+describe("presencia digital", () => {
+  it("detecta WhatsApp, reservas, chat, formulario y correo", () => {
+    const html = `<a href="https://wa.me/34600000000">WhatsApp</a><a href="https://www.covermanager.com/reserve/x">Reservar</a>
+      <script src="https://embed.tawk.to/abc"></script><form><textarea name="m"></textarea></form><a href="mailto:hola@bar.example">Escríbenos</a>`;
+    const p = detectPresence([{ url: "https://bar.example/", html }]);
+    expect(p).toMatchObject({ whatsapp: true, booking: true, chat: true, form: true, email: "hola@bar.example" });
+    const q = detectPresence([{ url: "https://bar.example/", html: "<p>Llámanos al 930000000</p>" }]);
+    expect(q).toMatchObject({ whatsapp: false, booking: false, chat: false, form: false, email: null });
+  });
+});
+
+describe("diagnóstico", () => {
+  const base = { name: "Bar Pep", category: "restaurantes", municipality: "Montornès del Vallès", competitors: 12, webUrl: null, presence: null, hasPhone: true };
+  it("sin web: etiqueta, frase y ofertas", () => {
+    const d = diagnose({ ...base, webStatus: "sin_web" });
+    expect(d.tags).toEqual(["Sin web"]);
+    expect(d.quePasa).toMatch(/no tiene web/);
+    expect(d.quePasa).toMatch(/otros 12 restaurantes/);
+    expect(d.offers.map((o) => o.titulo)).toContain("Web profesional");
+    expect(d.potential).toBe("alto");
+  });
+  it("web sin WhatsApp ni reservas", () => {
+    const d = diagnose({ ...base, webStatus: "encontrada", webUrl: "https://www.barpep.es/", presence: { whatsapp: false, booking: false, chat: false, form: true, email: null } });
+    expect(d.tags).toEqual(["Sin WhatsApp", "Sin reservas online", "Sin chat"]);
+    expect(d.quePasa).toMatch(/barpep\.es.*no hemos encontrado WhatsApp ni forma de reservar mesa online/);
+    expect(d.offers.map((o) => o.titulo)).toEqual(["Reservas por WhatsApp con IA", "Reservas de mesa online", "Asistente IA en la web"]);
+    expect(JSON.stringify(d)).not.toMatch(/€/);
+  });
+  it("pendiente: sin conclusiones", () => {
+    expect(diagnose({ ...base, webStatus: null }).checked).toBe(false);
+  });
+});
+
+describe("escaneo de un municipio (cliente OSM simulado)", () => {
+  beforeAll(() => {
+    process.env.APP_MODE = "real";
+    resetConfigForTests();
+    setDbForTests(openDb(":memory:"));
+  });
+
+  it("guarda negocios por categoría, excluye cadenas y encola la comprobación de webs", async () => {
+    const db = openDb(":memory:");
+    const fetchImpl = (async (url: string) => {
+      if (url.includes("nominatim")) {
+        return new Response(JSON.stringify([{ osm_type: "relation", osm_id: 343000, class: "boundary", type: "administrative", lat: "41.5436", lon: "2.2669", name: "Montornès del Vallès", display_name: "Montornès del Vallès, Barcelona", extratags: { population: "16500" } }]), { status: 200 });
+      }
+      return new Response(JSON.stringify({ elements: [
+        { type: "node", id: 1, lat: 41.54, lon: 2.26, tags: { amenity: "restaurant", name: "Restaurant Viena", "addr:street": "Carrer de la Verneda del Congost" } },
+        { type: "node", id: 2, lat: 41.545, lon: 2.267, tags: { amenity: "dentist", name: "Eva Morales Pérez", "addr:street": "Carrer de Jaume Balmes", "addr:housenumber": "9" } },
+        { type: "way", id: 3, center: { lat: 41.541, lon: 2.262 }, tags: { shop: "supermarket", name: "Cadena SA", "brand:wikidata": "Q1" } },
+      ] }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const client = createOsmClient({ overpassEndpoints: ["https://overpass.example/api/interpreter"], nominatimSearchUrl: "https://nominatim.example/search", userAgent: "t", fetchImpl });
+    const scanId = Number(db.prepare("INSERT INTO scans (query, status, created_at) VALUES (?, 'en_cola', ?)").run("Montornès del Vallès", nowIso()).lastInsertRowid);
+    enqueue(db, "search", "scan:montornès del vallès", { scanId });
+    const job = claimNext(db, ["search"])!;
+    const out = await runScanJob(db, job, client);
+    expect(out.status).toBe("completado");
+    const v = scanView(db, scanId)!;
+    expect(v.municipality).toBe("Montornès del Vallès");
+    expect(v.businesses.map((b) => [b.name, b.category]).sort()).toEqual([["Eva Morales Pérez", "dentistas"], ["Restaurant Viena", "restaurantes"]]);
+    expect(v.scan.status_reason).toMatch(/1 cadena/);
+    const pending = db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE kind = 'resolve' AND status = 'en_cola'").get() as { n: number };
+    expect(pending.n).toBe(2);
+    expect(v.businesses.every((b) => !b.checked)).toBe(true);
+  });
+});

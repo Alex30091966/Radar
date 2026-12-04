@@ -1,68 +1,37 @@
 import Link from "next/link";
 import { getDb } from "@/server/db";
 import { getConfig } from "@/server/config";
-import { apiUsageThisMonth, listRecentBatches, listRecentSearches } from "@/server/repo";
-import { listProviders } from "@/providers/registry";
-import { visitPolicy } from "@/jobs/visitPolicy";
-import { SearchForm } from "@/ui/SearchForm";
-import { SEARCH_STATUS, sectorLabel, sourceLabel } from "@/domain/labels";
+import { listRecentScans } from "@/scan/scanView";
+import { ScanForm } from "@/ui/ScanForm";
 import { fmtDateServer } from "@/ui/format";
 
 export const dynamic = "force-dynamic";
 
 export default function Home() {
   const c = getConfig();
-  const providers = listProviders();
-  const searches = listRecentSearches(getDb(), 10);
-  const batches = listRecentBatches(getDb(), 5);
-  const googleUsed = apiUsageThisMonth(getDb(), "google");
-  const vp = visitPolicy();
+  const db = getDb();
+  const tracked = (db.prepare("SELECT COUNT(*) AS n FROM businesses WHERE source_id = 'osm'").get() as { n: number }).n;
+  const scans = listRecentScans(db, 8);
+  const enabled = c.APP_MODE === "real";
   return (
-    <>
-      <section className="panel">
-        <h1>Buscar negocios por código postal</h1>
-        <SearchForm sources={providers} defaultSource={c.APP_MODE === "demo" ? "demo" : c.GOOGLE_PLACES_API_KEY ? "google" : c.OSM_ENABLED ? "osm" : "csv"} />
-        <div className="notice small">
-          <strong>Modo {c.APP_MODE === "demo" ? "Demo" : "Datos reales"}.</strong>{" "}
-          {c.APP_MODE === "demo"
-            ? "Los negocios y webs son ficticios (dominios *.radar.test servidos localmente). No se contacta con negocios reales."
-            : `Consultas a Google este mes: ${googleUsed}${c.GOOGLE_MONTHLY_REQUEST_CAP ? ` de ${c.GOOGLE_MONTHLY_REQUEST_CAP} (tope gratuito; al llegar, la app deja de consultar)` : " (sin tope)"}.`}{" "}
-          Visitas a webs: {vp.enabled ? vp.label : `desactivadas — ${vp.reason}`}. Límite de resultados por búsqueda: {c.searchLimit}.
-        </div>
+    <div className="scanner">
+      <section className="scan-hero">
+        <p className="scan-counter"><span className="dot" /> {tracked.toLocaleString("es-ES")} negocios rastreados</p>
+        <h1>Escanea un municipio y descubre <em>qué comercios necesitan ayuda digital</em>.</h1>
+        <p className="scan-sub">Escribe el municipio: Radar busca sus comercios, comprueba si tienen web, WhatsApp y reservas online, y te dice qué ofrecer a cada uno.</p>
+        <ScanForm enabled={enabled} reason="El escáner usa datos reales: pon APP_MODE=real en .env y reinicia." />
       </section>
-      {batches.length > 0 && (
-        <section className="panel">
-          <h2>Lotes recientes</h2>
+      {scans.length > 0 && (
+        <section className="scan-recent">
+          <h2>Escaneos recientes</h2>
           <ul>
-            {batches.map((b) => (
-              <li key={b.id}><Link href={`/lotes/${b.id}`}>{b.total} códigos postales · {sectorLabel(b.sector)} · {fmtDateServer(b.created_at)}</Link></li>
+            {scans.map((s) => (
+              <li key={s.id}><Link href={`/escaner/${s.id}`}>{s.place_name ?? s.query}</Link> <span>{fmtDateServer(s.created_at)}</span></li>
             ))}
           </ul>
         </section>
       )}
-      <section className="panel">
-        <h2>Búsquedas recientes</h2>
-        {searches.length === 0 ? (
-          <p className="muted">Todavía no hay búsquedas.</p>
-        ) : (
-          <div className="table-wrap">
-            <table>
-              <thead><tr><th>Fecha</th><th>Código postal</th><th>Sector</th><th>Fuente</th><th>Estado</th></tr></thead>
-              <tbody>
-                {searches.map((s) => (
-                  <tr key={s.id}>
-                    <td><Link href={`/busquedas/${s.id}`}>{fmtDateServer(s.created_at)}</Link></td>
-                    <td>{s.postal_code}</td>
-                    <td>{sectorLabel(s.sector)}</td>
-                    <td>{sourceLabel(s.source_id)}</td>
-                    <td>{SEARCH_STATUS[s.status as keyof typeof SEARCH_STATUS] ?? s.status}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-    </>
+      <p className="scan-foot">Datos de negocios: © colaboradores de OpenStreetMap (ODbL). «No tiene web» significa que su ficha no indica web y que no existe ninguna web con su nombre en los dominios probados.</p>
+    </div>
   );
 }

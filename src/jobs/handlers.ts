@@ -122,7 +122,7 @@ export function refreshSearchCompletion(db: DB, searchId: number) {
 /* ------------------------------------------------------------ resolución */
 
 export async function runResolveJob(db: DB, job: JobRow): Promise<JobOutcome> {
-  const { businessId, searchId, audit } = JSON.parse(job.payload) as { businessId: number; searchId?: number; audit?: boolean };
+  const { businessId, searchId, audit, scanId } = JSON.parse(job.payload) as { businessId: number; searchId?: number; audit?: boolean; scanId?: number };
   const c = getConfig();
   const vp = visitPolicy();
   const rp = resolutionPolicy();
@@ -135,6 +135,7 @@ export async function runResolveJob(db: DB, job: JobRow): Promise<JobOutcome> {
           ? (url) => fetchViaGate(url, { gateUrl: rp.gateUrl, mode: rp.mode, timeoutMs: Math.min(c.AUDIT_NAV_TIMEOUT_MS, 10_000), maxBytes: 2_000_000 })
           : null,
         fetchDisabledReason: rp.enabled ? undefined : rp.reason,
+        presence: scanId != null,
       },
       businessId,
     );

@@ -274,6 +274,24 @@ automatizando su interfaz.
 
 ---
 
+## 7 bis. Escáner por municipio
+
+La portada es un escáner: escribe el nombre de un municipio (por ejemplo «Montornès del Vallès») o usa
+«Usar mi ubicación». Solo funciona en modo real (`APP_MODE=real`).
+
+1. Nominatim localiza el municipio y Overpass descarga todos los comercios y servicios de su término
+   municipal (OpenStreetMap, © colaboradores de OpenStreetMap, ODbL). Las cadenas se excluyen.
+2. Cada negocio se clasifica en una categoría (clínicas, dentistas, peluquerías, restaurantes, talleres…).
+3. Para cada uno se comprueba la web (la de la ficha y dominios probables con su nombre). Si no aparece
+   ninguna que coincida, se muestra «No tiene web» con los dominios probados.
+4. En las webs encontradas se busca lo que se ve: WhatsApp, reservas o citas online, chat, formulario y correo.
+5. La ficha muestra qué le pasa, cuántos competidores de su categoría hay en el municipio, qué se le
+   puede ofrecer y cómo lo sabemos. No se muestran precios.
+
+Límites: `SCAN_MAX_BUSINESSES` (600 por defecto) y `WEB_RECHECK_DAYS` (14): una web comprobada hace menos
+días no se vuelve a comprobar. La búsqueda por código postal sigue en «Por código postal».
+«No se encontró» en la web solo se refiere a las páginas revisadas (portada y una de contacto o reservas).
+
 ## 8. Estructura
 
 ```

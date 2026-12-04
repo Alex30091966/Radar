@@ -49,6 +49,9 @@ const schema = z.object({
   GOOGLE_MONTHLY_REQUEST_CAP: z.coerce.number().int().min(0).default(1000),
   // Máximo de códigos postales por lote.
   BATCH_MAX_POSTAL_CODES: z.coerce.number().int().min(1).max(20000).default(2000),
+  // Escáner por municipio: máximo de negocios por escaneo y días de validez de una comprobación de web.
+  SCAN_MAX_BUSINESSES: z.coerce.number().int().min(10).max(5000).default(600),
+  WEB_RECHECK_DAYS: z.coerce.number().int().min(0).max(365).default(14),
   NOMINATIM_URL: z.string().url().refine((u) => u.startsWith("https://"), "Solo https").default("https://nominatim.openstreetmap.org/search"),
   OSM_USER_AGENT: z.string().min(3).default("Radar/0.1 (herramienta privada de revision de webs)"),
   // Proveedor de demostración: simula caída del buscador web.

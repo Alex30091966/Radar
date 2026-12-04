@@ -41,3 +41,11 @@ Registro para retomar el trabajo desde el último punto (regla de continuidad).
 ## Siguiente paso
 Revisión de alex. Si da clave de Google Places y acepta términos: implementar
 `src/providers/googlePlaces.ts` según la interfaz de `src/providers/types.ts`.
+
+## 2026-12-04 (noche): escáner por municipio
+- Hecho: portada nueva con escáner por NOMBRE de municipio (o ubicación), radar con mapa OSM, filtros por
+  categoría, fichas con etiquetas (Sin web / Sin WhatsApp / Sin reservas online…), «Qué le pasa» con nº de
+  competidores, botones Llamar / Cómo llegar / Web / Email y «Qué le puedes ofrecer». Sin precios (alex).
+- Código: src/scan/*, migración 003, /api/scans, /escaner/[id], ui/ScanForm y ui/ScanResults.
+  La búsqueda por CP pasó a /codigo-postal. 70 pruebas pasan, build OK.
+- Siguiente paso: probar en el PC de alex con «Montornès del Vallès» y ajustar según lo que vea.

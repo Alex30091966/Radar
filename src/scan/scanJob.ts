@@ -1,0 +1,107 @@
+import type { DB } from "@/server/db";
+import { nowIso } from "@/server/db";
+import { getConfig } from "@/server/config";
+import { ensureSource, getResolution, upsertBusiness } from "@/server/repo";
+import { enqueue, isCancelRequested, JobCancelled, setProgress, type JobRow } from "@/jobs/queue";
+import { isChain, mapOsmElement, OSM_ATTRIBUTION } from "@/providers/osm";
+import { categorize, SCAN_SELECTORS } from "./categories";
+import { buildScanQuery, createOsmClient, type Place } from "./osmClient";
+
+export interface ScanRow {
+  id: number; query: string; place_name: string | null; osm_relation: number | null; lat: number | null; lon: number | null;
+  bbox: string | null; population: number | null; status: string; status_reason: string | null; created_at: string; finished_at: string | null;
+}
+
+export function getScan(db: DB, id: number): ScanRow | undefined {
+  return db.prepare("SELECT * FROM scans WHERE id = ?").get(id) as ScanRow | undefined;
+}
+
+function setScan(db: DB, id: number, status: string, reason: string | null, finished = false) {
+  db.prepare("UPDATE scans SET status = ?, status_reason = ?, finished_at = CASE WHEN ? THEN ? ELSE finished_at END WHERE id = ?").run(status, reason, finished ? 1 : 0, nowIso(), id);
+}
+
+const KEEP_TAGS = ["shop", "amenity", "office", "craft", "healthcare", "leisure", "tourism", "opening_hours", "contact:whatsapp", "cuisine"];
+
+export function osmClientFromConfig(fetchImpl?: typeof fetch) {
+  const c = getConfig();
+  return createOsmClient({ overpassEndpoints: c.OSM_OVERPASS_URL, nominatimSearchUrl: c.NOMINATIM_URL, userAgent: c.OSM_USER_AGENT, fetchImpl });
+}
+
+export async function runScanJob(db: DB, job: JobRow, client = osmClientFromConfig()) {
+  const { scanId } = JSON.parse(job.payload) as { scanId: number };
+  const scan = getScan(db, scanId);
+  if (!scan) return { status: "fallido" as const, result: null, error: "Escaneo no encontrado" };
+  const c = getConfig();
+  setScan(db, scanId, "en_curso", null);
+  setProgress(db, job.id, "Buscando el municipio");
+
+  const coords = scan.query.match(/^@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)$/);
+  const place: Place | null = coords ? await client.municipalityAt(Number(coords[1]), Number(coords[2])) : await client.findMunicipality(scan.query);
+  if (!place) {
+    setScan(db, scanId, "no_encontrado", "No se encontró ese municipio en España. Revisa el nombre (por ejemplo, «Montornès del Vallès»).", true);
+    return { status: "completado" as const, result: { encontrados: 0 } };
+  }
+  db.prepare("UPDATE scans SET place_name = ?, osm_relation = ?, lat = ?, lon = ?, bbox = ?, population = ? WHERE id = ?")
+    .run(place.name, place.relationId, place.lat, place.lon, place.bbox ? JSON.stringify(place.bbox) : null, place.population, scanId);
+
+  setProgress(db, job.id, `Rastreando comercios de ${place.name}`);
+  const data = await client.overpass(buildScanQuery(place, SCAN_SELECTORS, Math.min(c.SCAN_MAX_BUSINESSES * 2, 8000)));
+  if ("error" in data) {
+    setScan(db, scanId, "fallido", data.error, true);
+    return { status: "fallido" as const, result: null, error: data.error };
+  }
+
+  ensureSource(db, { id: "osm", kind: "provider", label: "OpenStreetMap", persist: true, export: true, note: `${OSM_ATTRIBUTION}. Licencia ODbL.` });
+  const seen = new Set<string>();
+  let chains = 0;
+  let added = 0;
+  const cutoff = new Date(Date.now() - c.WEB_RECHECK_DAYS * 86_400_000).toISOString();
+  for (const el of data.elements) {
+    if (isCancelRequested(db, job.id)) throw new JobCancelled();
+    const tags = el.tags ?? {};
+    if (isChain(tags)) { chains++; continue; }
+    const b = mapOsmElement({ type: el.type, id: el.id, tags });
+    if (!b) continue;
+    const key = `${b.name.toLowerCase()}|${(b.address ?? "").toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (added >= c.SCAN_MAX_BUSINESSES) break;
+    b.locality ??= place.name;
+    const lat = el.lat ?? el.center?.lat ?? null;
+    const lon = el.lon ?? el.center?.lon ?? null;
+    const kept = Object.fromEntries(Object.entries(tags).filter(([k]) => KEEP_TAGS.includes(k)));
+    const id = db.transaction(() => {
+      const r = upsertBusiness(db, "osm", b);
+      db.prepare("UPDATE businesses SET category = ?, lat = ?, lon = ?, source_tags = ? WHERE id = ?").run(categorize(tags), lat, lon, JSON.stringify(kept), r.id);
+      db.prepare("INSERT OR IGNORE INTO scan_businesses (scan_id, business_id) VALUES (?, ?)").run(scanId, r.id);
+      return r.id;
+    })();
+    added++;
+    const res = getResolution(db, id);
+    const fresh = res && res.status !== "pendiente" && res.status !== "incompleta" && res.checked_at > cutoff;
+    if (!fresh) enqueue(db, "resolve", `resolve:${id}`, { businessId: id, scanId, audit: false });
+  }
+  const reasons: string[] = [];
+  if (chains) reasons.push(`${chains} cadena(s) o franquicia(s) excluida(s)`);
+  if (added >= c.SCAN_MAX_BUSINESSES) reasons.push(`Se muestran los primeros ${c.SCAN_MAX_BUSINESSES} negocios (SCAN_MAX_BUSINESSES)`);
+  if (data.remark && /timed out/i.test(data.remark)) reasons.push("OpenStreetMap cortó la consulta: puede haber más negocios");
+  setScan(db, scanId, added === 0 ? "completado" : "en_curso", reasons.join(" · ") || null, added === 0);
+  setProgress(db, job.id, `${added} negocios encontrados; comprobando sus webs`);
+  return { status: "completado" as const, result: { encontrados: added, cadenas: chains } };
+}
+
+/** Cierra el escaneo cuando no quedan comprobaciones de web pendientes. */
+export function refreshScanCompletion(db: DB, scanId: number) {
+  const s = getScan(db, scanId);
+  if (!s || s.status !== "en_curso") return;
+  const active = db.prepare("SELECT 1 FROM jobs WHERE kind = 'search' AND json_extract(payload, '$.scanId') = ? AND status IN ('en_cola','en_curso')").get(scanId);
+  if (active) return;
+  const pending = db
+    .prepare(
+      `SELECT 1 FROM scan_businesses sb JOIN jobs j ON j.dedupe_key = 'resolve:' || sb.business_id
+       WHERE sb.scan_id = ? AND j.status IN ('en_cola','en_curso') LIMIT 1`,
+    )
+    .get(scanId);
+  if (pending) return;
+  setScan(db, scanId, "completado", s.status_reason, true);
+}

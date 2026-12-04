@@ -1,3 +1,4 @@
+import { detectPresence } from "@/scan/presence";
 import type { DB } from "@/server/db";
 import type { WebSearchProvider } from "@/providers/types";
 import type { GateFetchResult } from "@/net/fetchViaGate";
@@ -24,6 +25,8 @@ export interface ResolveDeps {
   /** null si las visitas a webs están deshabilitadas en este entorno. */
   fetcher: Fetcher | null;
   fetchDisabledReason?: string;
+  /** Analiza también la presencia digital (escáner por municipio). */
+  presence?: boolean;
 }
 
 interface Signal {
@@ -295,6 +298,23 @@ export async function resolveBusinessWeb(deps: ResolveDeps, businessId: number):
   // 6) Contactos publicados en la web oficial (portada y página de contacto).
   if (result.status === "encontrada" && deps.fetcher && accepted) {
     await collectWebContacts(deps, b, accepted.url, accepted.html, accepted.locationUrl);
+  }
+  // 7) Presencia digital (WhatsApp, reservas/citas, chat, formulario, correo) en portada y una página de contacto o reservas.
+  if (deps.presence && result.status === "encontrada" && deps.fetcher && accepted && accepted.html) {
+    const pages = [{ url: accepted.url, html: accepted.html }];
+    const extra = links(accepted.html, accepted.url).find((l) => sameSite(l.href, accepted!.url) && /contact|reserv|cita|booking|appointment/i.test(l.href + " " + l.text));
+    if (extra) {
+      const r = await deps.fetcher(extra.href);
+      if (r.ok) pages.push({ url: r.finalUrl, html: r.body });
+    }
+    const p = detectPresence(pages);
+    db.prepare(
+      `INSERT INTO web_presence (business_id, url, whatsapp, booking, chat, form, email, evidence, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(business_id) DO UPDATE SET url = excluded.url, whatsapp = excluded.whatsapp, booking = excluded.booking, chat = excluded.chat,
+         form = excluded.form, email = excluded.email, evidence = excluded.evidence, checked_at = excluded.checked_at`,
+    ).run(b.id, accepted.url, p.whatsapp ? 1 : 0, p.booking ? 1 : 0, p.chat ? 1 : 0, p.form ? 1 : 0, p.email, JSON.stringify(p.evidence), now());
+  } else if (deps.presence && result.status !== "encontrada") {
+    db.prepare("DELETE FROM web_presence WHERE business_id = ?").run(b.id);
   }
   return result;
 }

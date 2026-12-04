@@ -4,10 +4,11 @@ import { ensureBaseSources } from "@/server/repo";
 import { claimNext, finishJob, JobCancelled, recoverStale, type JobKind, type JobRow } from "./queue";
 import { refreshSearchCompletion, runResolveJob, runSearchJob, type JobOutcome } from "./handlers";
 import { runAuditJob } from "./auditJob";
+import { refreshScanCompletion, runScanJob } from "@/scan/scanJob";
 import { purgeExpiredEvidence } from "@/audit/persist";
 
 const HANDLERS: Record<JobKind, (db: DB, job: JobRow) => Promise<JobOutcome>> = {
-  search: runSearchJob,
+  search: (db, job) => ((JSON.parse(job.payload) as { scanId?: number }).scanId ? runScanJob(db, job) : runSearchJob(db, job)),
   resolve: runResolveJob,
   audit: runAuditJob,
 };
@@ -28,7 +29,13 @@ export async function processOne(db: DB, kinds: JobKind[] = ["search", "resolve"
   }
   finishJob(db, job.id, out.status, out.result, out.error);
   log(out.status === "fallido" ? "warn" : "info", "job.fin", { runId: job.run_id, jobId: job.id, kind: job.kind, status: out.status, ms: Date.now() - t0, error: out.error });
-  const payload = JSON.parse(job.payload) as { searchId?: number };
+  const payload = JSON.parse(job.payload) as { searchId?: number; scanId?: number };
+  if (payload.scanId && (job.kind === "search" || job.kind === "resolve")) {
+    if (job.kind === "search" && out.status !== "completado") {
+      db.prepare("UPDATE scans SET status = ?, status_reason = COALESCE(status_reason, ?), finished_at = ? WHERE id = ? AND status IN ('en_cola','en_curso')")
+        .run(out.status === "cancelado" ? "cancelado" : "fallido", out.error ?? "Error", new Date().toISOString(), payload.scanId);
+    } else refreshScanCompletion(db, payload.scanId);
+  }
   if (payload.searchId && (job.kind === "search" || job.kind === "resolve")) {
     if (job.kind === "search" && out.status === "cancelado") {
       db.prepare("UPDATE searches SET status = 'cancelado', finished_at = ? WHERE id = ?").run(new Date().toISOString(), payload.searchId);
@@ -61,5 +68,6 @@ export async function startWorker(db: DB, opts: { pollMs?: number; signal?: Abor
     }
   };
   // Dos carriles: rápido (búsqueda/resolución) y auditorías (una a la vez).
-  await Promise.all([lane(["search", "resolve"]), lane(["audit"])]);
+  // Las comprobaciones de web son independientes: tres carriles en paralelo para escanear rápido.
+  await Promise.all([lane(["search", "resolve"]), lane(["resolve"]), lane(["resolve"]), lane(["audit"])]);
 }
