@@ -18,7 +18,7 @@ import {
 import { resolveBusinessWeb } from "@/resolver/resolveWeb";
 import { fetchViaGate } from "@/net/fetchViaGate";
 import { enqueue, isCancelRequested, JobCancelled, setProgress, type JobRow } from "./queue";
-import { visitPolicy } from "./visitPolicy";
+import { resolutionPolicy, visitPolicy } from "./visitPolicy";
 import type { SectorId } from "@/domain/labels";
 
 export interface JobOutcome {
@@ -125,15 +125,16 @@ export async function runResolveJob(db: DB, job: JobRow): Promise<JobOutcome> {
   const { businessId, searchId, audit } = JSON.parse(job.payload) as { businessId: number; searchId?: number; audit?: boolean };
   const c = getConfig();
   const vp = visitPolicy();
+  const rp = resolutionPolicy();
   {
     const res = await resolveBusinessWeb(
       {
         db,
         webSearch: getWebSearch(),
-        fetcher: vp.enabled
-          ? (url) => fetchViaGate(url, { gateUrl: vp.gateUrl, mode: vp.mode, timeoutMs: c.AUDIT_NAV_TIMEOUT_MS, maxBytes: 2_000_000 })
+        fetcher: rp.enabled
+          ? (url) => fetchViaGate(url, { gateUrl: rp.gateUrl, mode: rp.mode, timeoutMs: Math.min(c.AUDIT_NAV_TIMEOUT_MS, 10_000), maxBytes: 2_000_000 })
           : null,
-        fetchDisabledReason: vp.enabled ? undefined : vp.reason,
+        fetchDisabledReason: rp.enabled ? undefined : rp.reason,
       },
       businessId,
     );

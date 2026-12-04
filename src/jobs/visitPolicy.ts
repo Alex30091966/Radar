@@ -21,3 +21,17 @@ export function visitPolicy(): VisitPolicy {
   if (!r.ok) return { enabled: false, reason: r.reason };
   return { enabled: true, mode: "real", gateUrl: c.AUDIT_GATE_URL!, label: "Webs públicas (modo real)" };
 }
+
+/**
+ * Visitas sencillas para comprobar si un negocio tiene web (descarga HTML por la pasarela,
+ * sin navegador ni JavaScript). En modo real se permiten con WEB_VERIFY_ENABLED aunque las
+ * auditorías con navegador sigan desactivadas.
+ */
+export function resolutionPolicy(): VisitPolicy {
+  const c = getConfig();
+  const audit = visitPolicy();
+  if (audit.enabled || c.APP_MODE === "demo") return audit;
+  if (!c.WEB_VERIFY_ENABLED) return { enabled: false, reason: "Comprobación de webs desactivada (WEB_VERIFY_ENABLED=false)." };
+  if (!c.AUDIT_GATE_URL) return { enabled: false, reason: "Falta la pasarela de salida (AUDIT_GATE_URL)." };
+  return { enabled: true, mode: "real", gateUrl: c.AUDIT_GATE_URL, label: "Comprobación de webs públicas (sin navegador)" };
+}

@@ -20,8 +20,8 @@ export function sectorLabel(id: string): string {
 export const WEB_STATUS = {
   encontrada: "Web oficial encontrada",
   inaccesible: "Web oficial inaccesible",
-  sin_verificar: "Web sin verificar",
-  sin_web: "Sin web encontrada",
+  sin_verificar: "Posible web (revisar)",
+  sin_web: "No tiene web",
   incompleta: "Búsqueda incompleta",
   pendiente: "Comprobación pendiente",
 } as const;
@@ -84,7 +84,7 @@ export const CONTACT_VERIFICATION = {
 
 export const LOCATION_MATCH = {
   exacta: "Coincide",
-  por_verificar: "Por verificar",
+  por_verificar: "Cercano (sin CP en la ficha)",
 } as const;
 
 export const BUSINESS_STATUS = {

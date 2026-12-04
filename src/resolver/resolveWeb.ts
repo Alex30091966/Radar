@@ -27,7 +27,7 @@ export interface ResolveDeps {
 }
 
 interface Signal {
-  tipo: "telefono" | "direccion" | "codigo_postal" | "nombre" | "enlace_fuente";
+  tipo: "telefono" | "direccion" | "codigo_postal" | "localidad" | "nombre" | "enlace_fuente";
   detalle: string;
   peso: number;
 }
@@ -48,7 +48,7 @@ export interface ResolveResult {
 const now = () => new Date().toISOString();
 
 /** Señales de pertenencia de una página al negocio. Un nombre parecido solo pesa 1. */
-export function scorePage(b: Pick<BusinessRow, "name" | "phone_raw" | "address" | "postal_code">, html: string): { score: number; signals: Signal[] } {
+export function scorePage(b: Pick<BusinessRow, "name" | "phone_raw" | "address" | "postal_code"> & { locality?: string | null }, html: string): { score: number; signals: Signal[] } {
   const text = visibleText(html);
   const textNorm = stripAccents(text.toLowerCase());
   const signals: Signal[] = [];
@@ -67,6 +67,10 @@ export function scorePage(b: Pick<BusinessRow, "name" | "phone_raw" | "address" 
     if (ak && pageAk.includes(ak)) signals.push({ tipo: "direccion", detalle: `La dirección «${b.address}» aparece en la página`, peso: 3 });
   }
   if (b.postal_code && text.includes(b.postal_code)) signals.push({ tipo: "codigo_postal", detalle: `El código postal ${b.postal_code} aparece en la página`, peso: 1 });
+  if (b.locality) {
+    const loc = stripAccents(b.locality.toLowerCase()).trim();
+    if (loc.length >= 3 && textNorm.includes(loc)) signals.push({ tipo: "localidad", detalle: `La localidad «${b.locality}» aparece en la página`, peso: 1 });
+  }
   const tokens = nameTokens(b.name.replace(/\(fictici[oa]\)/i, ""));
   const title = stripAccents(pageTitle(html).toLowerCase());
   if (tokens.length && tokens.every((t) => title.includes(t) || textNorm.includes(t))) {
@@ -94,6 +98,8 @@ function decide(signals: Signal[], conflictingPhone: boolean): "aceptado" | "dud
   const has = (t: Signal["tipo"]) => signals.some((s) => s.tipo === t);
   if ((has("telefono") || has("direccion")) && has("nombre")) return "aceptado";
   if (has("telefono") && has("direccion")) return "aceptado";
+  // Mismo nombre en una web de la misma zona (CP o localidad) y sin otro teléfono.
+  if (has("nombre") && (has("codigo_postal") || has("localidad")) && !conflictingPhone) return "aceptado";
   // Homónimo: la página publica otro teléfono y no coincide la dirección.
   if (conflictingPhone && !has("telefono") && !has("direccion")) return "descartado";
   if (has("nombre") || has("telefono") || has("direccion")) return "dudoso";
@@ -137,7 +143,7 @@ export async function resolveBusinessWeb(deps: ResolveDeps, businessId: number):
         consulted.push({ fuente: deps.webSearch.label, resultado: `No disponible: ${r.reason}`, fecha: now() });
       } else {
         consulted.push({ fuente: deps.webSearch.label, resultado: `${r.urls.length} candidato(s)`, fecha: now() });
-        for (const u of r.urls.slice(0, 3)) if (!candidateUrls.has(u) && classifyUrl(u) === "web") candidateUrls.set(u, "buscador");
+        for (const u of r.urls.slice(0, 12)) if (!candidateUrls.has(u) && classifyUrl(u) === "web") candidateUrls.set(u, "buscador");
       }
     } else {
       consulted.push({ fuente: "Buscador web", resultado: "No hay buscador permitido configurado", fecha: now() });
@@ -146,6 +152,10 @@ export async function resolveBusinessWeb(deps: ResolveDeps, businessId: number):
 
   // La ficha de Google la mantiene el propio negocio: su web cuenta como declarada aunque no se visite.
   const trustedProfile = b.source_id === "google";
+  // Web indicada por la fuente (Google u OpenStreetMap): si la página responde, se acepta salvo indicio de otro negocio.
+  const sourceDeclares = b.source_id === "google" || b.source_id === "osm";
+
+  const guessed = (origin: string) => origin === "buscador" && deps.webSearch?.id === "dominios";
 
   // 4) Contraste de candidatos visitando la página.
   let accepted: { url: string; locationUrl: string | null; html: string } | null = null;
@@ -174,7 +184,14 @@ export async function resolveBusinessWeb(deps: ResolveDeps, businessId: number):
     consulted.push({ fuente: `Visita a ${url}`, resultado: res.ok ? `HTTP ${res.status}` : `${res.error ?? `HTTP ${res.status}`}`, fecha: now() });
     if (!res.ok) {
       const err = res.error ?? `HTTP ${res.status}`;
-      if (manualAccepted) {
+      if (guessed(origin)) {
+        saveCandidate(db, {
+          business_id: b.id, url, origin, url_kind: "web", signals: [], score: 0, decision: "descartado",
+          decision_reason: "El dominio no existe o no responde", decided_by: "automatico",
+        });
+        continue;
+      }
+      if (manualAccepted || (origin === "fuente" && sourceDeclares)) {
         inaccessible = `${err} en 2 intentos`;
         accepted = { url, locationUrl: null, html: "" };
       } else {
@@ -209,12 +226,16 @@ export async function resolveBusinessWeb(deps: ResolveDeps, businessId: number):
     const ownPhone = b.phone_raw ? normalizePhone(b.phone_raw) : null;
     const phones = pagePhones(res.body);
     const conflictingPhone = !!ownPhone && phones.length > 0 && !phones.includes(ownPhone);
-    const decision = manualAccepted ? "aceptado" : decide(signals, conflictingPhone);
+    let decision = manualAccepted ? "aceptado" : decide(signals, conflictingPhone);
+    const declaredOk = !manualAccepted && origin === "fuente" && sourceDeclares && !conflictingPhone && decision !== "aceptado";
+    if (declaredOk) decision = "aceptado";
+    // Un dominio adivinado solo cuenta si se confirma; si no, se descarta (no queda «por verificar»).
+    if (guessed(origin) && decision === "dudoso") decision = "descartado";
     saveCandidate(db, {
       business_id: b.id, url, origin, url_kind: "web", signals, score, decision,
       decision_reason:
         decision === "aceptado"
-          ? manualAccepted ? "Decisión manual previa" : "Coinciden nombre y teléfono o dirección"
+          ? manualAccepted ? "Decisión manual previa" : declaredOk ? `Web indicada en la ficha de ${b.source_label} y la página responde` : "Coinciden el nombre y datos del negocio (teléfono, dirección, CP o localidad)"
           : decision === "dudoso"
             ? "Hay coincidencias parciales, pero no bastan para atribuirla"
             : conflictingPhone
@@ -253,7 +274,13 @@ export async function resolveBusinessWeb(deps: ResolveDeps, businessId: number):
   } else if (!deps.webSearch && candidateUrls.size === 0 && deps.fetcher === null) {
     result = { status: "incompleta", officialUrl: null, locationUrl: null, reason: "No hay buscador web permitido configurado y la fuente no aporta web" };
   } else {
-    result = { status: "sin_web", officialUrl: null, locationUrl: null, reason: "La búsqueda prevista terminó sin un candidato atribuible" };
+    const tried = toCheck.filter(([, o]) => guessed(o)).map(([u]) => new URL(u).host);
+    result = {
+      status: "sin_web", officialUrl: null, locationUrl: null,
+      reason: deps.webSearch?.id === "dominios"
+        ? `No tiene web: la ficha de ${b.source_label} no indica ninguna y no existe web con su nombre en ${tried.length} dominios probados (${tried.slice(0, 6).join(", ")}${tried.length > 6 ? "…" : ""})`
+        : "La búsqueda prevista terminó sin un candidato atribuible",
+    };
   }
   saveResolution(db, {
     business_id: b.id,

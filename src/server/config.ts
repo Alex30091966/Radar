@@ -41,6 +41,8 @@ const schema = z.object({
     .default("https://overpass-api.de/api/interpreter,https://overpass.private.coffee/api/interpreter,https://overpass.kumi.systems/api/interpreter,https://maps.mail.ru/osm/tools/overpass/api/interpreter,https://overpass.openstreetmap.ru/api/interpreter")
     .transform((v) => v.split(",").map((s) => s.trim()).filter(Boolean))
     .pipe(z.array(z.string().url().refine((u) => u.startsWith("https://"), "Solo https")).min(1)),
+  // Comprobación gratuita de webs en modo real (descarga HTML por la pasarela, sin navegador).
+  WEB_VERIFY_ENABLED: z.enum(["true", "false", "1", "0", ""]).optional().transform((v) => v === undefined || v === "" || v === "true" || v === "1"),
   // Google Places API (New). Secreto: solo en .env, nunca en Git.
   GOOGLE_PLACES_API_KEY: z.string().optional(),
   // Tope de peticiones a Google Places al mes. 1000 = cuota gratuita de «Text Search Enterprise»: no se paga nada. 0 = sin tope.

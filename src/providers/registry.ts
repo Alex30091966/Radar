@@ -5,6 +5,7 @@ import { demoProvider, createDemoWebSearch } from "./demo";
 import { createCsvProvider } from "./csvSource";
 import { createOsmProvider } from "./osm";
 import { createGooglePlacesProvider } from "./googlePlaces";
+import { createDomainGuessSearch } from "./domainGuess";
 import type { BusinessProvider, WebSearchProvider } from "./types";
 
 export interface ProviderInfo {
@@ -42,5 +43,5 @@ export function getProvider(db: DB, id: string): BusinessProvider | null {
 export function getWebSearch(): WebSearchProvider | null {
   const c = getConfig();
   if (c.APP_MODE === "demo") return createDemoWebSearch({ down: c.DEMO_WEBSEARCH_DOWN });
-  return null;
+  return c.WEB_VERIFY_ENABLED ? createDomainGuessSearch() : null;
 }

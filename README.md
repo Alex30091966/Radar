@@ -242,6 +242,13 @@ el siguiente). Condiciones y límites:
 - OSM no confirma si un negocio sigue abierto (estado «desconocido»).
 - Servidor público de uso razonable: si responde «saturado», espera unos minutos.
 
+**Comprobación gratuita de webs (modo real, `WEB_VERIFY_ENABLED=true`).** Para cada negocio,
+la app visita la web que indique la ficha y prueba los dominios con su nombre (`nombre.es`,
+`.com`, `.cat` en Cataluña). Solo acepta una web si la página muestra el nombre del negocio
+junto a su teléfono, dirección, CP o localidad. Si no hay ninguna: «No tiene web», con la
+lista de dominios probados. Solo descarga HTML a través de la pasarela (que bloquea IPs
+privadas); las auditorías con navegador siguen desactivadas hasta aislar la red.
+
 **Google Places (preparada, necesita tu clave).** La fuente más completa. Para activarla:
 
 1. En Google Cloud Console crea un proyecto, activa la facturación y habilita «Places API (New)».

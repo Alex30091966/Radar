@@ -59,7 +59,9 @@ process.on("SIGTERM", shutdown);
 if (demo) {
   run("fixtures", [...tsx, "scripts/fixtures-server.ts"]);
   run("pasarela", [...tsx, "scripts/gate.ts"], { GATE_MODE: "fixtures", GATE_PORT: new URL(env.AUDIT_GATE_URL).port || "8899" });
-} else if (env.START_LOCAL_GATE === "true") {
+} else if (env.WEB_VERIFY_ENABLED !== "false" || env.START_LOCAL_GATE === "true") {
+  // Modo real: pasarela para comprobar webs (descarga HTML sin navegador). Bloquea IPs privadas.
+  env.AUDIT_GATE_URL ??= "http://127.0.0.1:8899";
   // Solo para pruebas: la pasarela por sí sola NO sustituye al aislamiento de red del sistema.
   run("pasarela", [...tsx, "scripts/gate.ts"], { GATE_MODE: "real", GATE_PORT: new URL(env.AUDIT_GATE_URL ?? "http://127.0.0.1:8899").port || "8899" });
 }
