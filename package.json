@@ -3,10 +3,16 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "node scripts/dev.mjs",
     "build": "next build",
-    "start": "next start",
-    "lint": "eslint"
+    "start": "node scripts/dev.mjs --prod",
+    "worker": "node --import tsx scripts/worker.ts",
+    "gate": "node --import tsx scripts/gate.ts",
+    "fixtures": "node --import tsx scripts/fixtures-server.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm run lint && npm test && npm run build"
   },
   "dependencies": {
     "better-sqlite3": "12.11.1",
@@ -27,5 +33,8 @@
     "tsx": "4.21.0",
     "typescript": "^5",
     "vitest": "4.0.18"
+  },
+  "engines": {
+    "node": ">=22.12"
   }
 }

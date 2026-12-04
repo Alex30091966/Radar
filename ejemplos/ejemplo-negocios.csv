@@ -1,0 +1,8 @@
+nombre;sector;direccion;localidad;codigo_postal;telefono;correo;web;perfil;estado;id_externo;marca
+Peluquería Ejemplo Uno (ficticia);peluquerias;Calle Inventada 1;Madrid;28012;910 555 001;info@ejemplo-uno.example;;;operativo;EJ-001;
+Taller Ejemplo Dos (ficticio);talleres;Calle Inventada 2;Madrid;28012;910 555 002;;;https://www.instagram.com/taller_ejemplo_dos/;operativo;EJ-002;
+Floristería Cero Inicial (ficticia);Floristerías;Carrer Inventat 3;Barcelona;08001;930 555 003;;;;;EJ-003;
+"=HYPERLINK(""http://ejemplo.invalid"",""clic"")";restaurantes;"<script>alert('x')</script> Calle 4";Madrid;28012;910 555 004;;;;;EJ-004;
+Fila sin sector;;Calle Inventada 5;Madrid;28012;;;;;;EJ-005;
+Código mal escrito;peluquerias;Calle Inventada 6;Madrid;2801;;;;;;EJ-006;
+Peluquería Ejemplo Uno (ficticia);peluquerias;Calle Inventada 1;Madrid;28012;910 555 001;;;;;EJ-001;

@@ -1,69 +1,56 @@
-import Image from "next/image";
-import styles from "./page.module.css";
+import Link from "next/link";
+import { getDb } from "@/server/db";
+import { getConfig } from "@/server/config";
+import { listRecentSearches } from "@/server/repo";
+import { listProviders } from "@/providers/registry";
+import { visitPolicy } from "@/jobs/visitPolicy";
+import { SearchForm } from "@/ui/SearchForm";
+import { SEARCH_STATUS, sectorLabel } from "@/domain/labels";
+import { fmtDateServer } from "@/ui/format";
+
+export const dynamic = "force-dynamic";
 
 export default function Home() {
+  const c = getConfig();
+  const providers = listProviders();
+  const searches = listRecentSearches(getDb(), 10);
+  const vp = visitPolicy();
   return (
-    <div className={styles.page}>
-      <main className={styles.main}>
-        <Image
-          className={styles.logo}
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className={styles.intro}>
-          <h1>
-            To get started, edit the{" "}
-            <code className={styles.code}>page.tsx</code> file.
-          </h1>
-          <p>
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <>
+      <section className="panel">
+        <h1>Buscar negocios por código postal</h1>
+        <SearchForm sources={providers} defaultSource={c.APP_MODE === "demo" ? "demo" : "csv"} />
+        <div className="notice small">
+          <strong>Modo {c.APP_MODE === "demo" ? "Demo" : "Datos reales"}.</strong>{" "}
+          {c.APP_MODE === "demo"
+            ? "Los negocios y webs son ficticios (dominios *.radar.test servidos localmente). No se contacta con negocios reales."
+            : "Fuentes activas: importaciones CSV autorizadas."}{" "}
+          Visitas a webs: {vp.enabled ? vp.label : `desactivadas — ${vp.reason}`}. Límite de resultados por búsqueda: {c.searchLimit}.
         </div>
-        <div className={styles.ctas}>
-          <a
-            className={styles.primary}
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className={styles.logo}
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className={styles.secondary}
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+      </section>
+      <section className="panel">
+        <h2>Búsquedas recientes</h2>
+        {searches.length === 0 ? (
+          <p className="muted">Todavía no hay búsquedas.</p>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Fecha</th><th>Código postal</th><th>Sector</th><th>Fuente</th><th>Estado</th></tr></thead>
+              <tbody>
+                {searches.map((s) => (
+                  <tr key={s.id}>
+                    <td><Link href={`/busquedas/${s.id}`}>{fmtDateServer(s.created_at)}</Link></td>
+                    <td>{s.postal_code}</td>
+                    <td>{sectorLabel(s.sector)}</td>
+                    <td>{s.source_id === "demo" ? "Demo" : "Importados (CSV)"}</td>
+                    <td>{SEARCH_STATUS[s.status as keyof typeof SEARCH_STATUS] ?? s.status}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </>
   );
 }
