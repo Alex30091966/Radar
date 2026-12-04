@@ -8,6 +8,8 @@ export interface OsmClientOptions {
   nominatimSearchUrl: string;
   userAgent: string;
   fetchImpl?: typeof fetch;
+  /** Pausa base entre reintentos a Nominatim (ms). */
+  retryDelayMs?: number;
 }
 
 export interface Place {
@@ -56,23 +58,69 @@ function toPlace(r: NominatimRow): Place | null {
 }
 
 /** Elige el término municipal: un límite administrativo con relación, si existe. */
-function pick(rows: NominatimRow[]): Place | null {
+function pick(rows: NominatimRow[], strict = false): Place | null {
   const admin = rows.find((r) => r.osm_type === "relation" && (r.class ?? r.category) === "boundary" && r.type === "administrative");
   const settlement = rows.find((r) => ["city", "town", "village", "municipality", "hamlet", "suburb"].includes(r.addresstype ?? r.type ?? ""));
+  if (strict && !admin && !settlement) return null;
   return toPlace(admin ?? settlement ?? rows[0] ?? {});
+}
+
+export class MunicipalityLookupError extends Error {}
+
+/** Patrón Overpass (regex) que acepta el nombre con otras vocales o acentos y grafías ny/ñ, l·l/ll, ç/c. */
+export function looseNamePattern(name: string): string | null {
+  const base = name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9·' -]/g, "").replace(/\s+/g, " ").trim();
+  if (base.length < 3 || base.length > 60) return null;
+  const V = "[aeiouàáèéíïòóúü]";
+  let out = "";
+  for (let i = 0; i < base.length; i++) {
+    const ch = base[i], next = base[i + 1];
+    if ((ch === "n" && next === "y")) { out += "(ny|ñ|n)"; i++; continue; }
+    if (ch === "l" && (next === "l" || next === "·")) { out += "(l·l|ll|l)"; i += next === "·" ? 2 : 1; continue; }
+    if ("aeiou".includes(ch)) { out += V; continue; }
+    if (ch === "n") { out += "(n|ñ|ny)"; continue; }
+    if (ch === "c") { out += "[cç]"; continue; }
+    if (ch === " " || ch === "-") { out += "[ -]"; continue; }
+    if (ch === "'" ) { out += "'?"; continue; }
+    out += ch;
+  }
+  return out;
 }
 
 export function createOsmClient(o: OsmClientOptions) {
   const doFetch = o.fetchImpl ?? fetch;
 
+  /** Llama a Nominatim; si falla (red, 429, 5xx) lanza MunicipalityLookupError tras dos reintentos. */
   async function nominatim(url: URL): Promise<NominatimRow[] | NominatimRow | null> {
-    try {
-      const r = await doFetch(url.toString(), { headers: { "user-agent": o.userAgent, accept: "application/json", "accept-language": "es" }, redirect: "error", signal: AbortSignal.timeout(20_000) });
-      if (!r.ok) return null;
-      return JSON.parse(await r.text());
-    } catch {
-      return null;
+    let last = "";
+    for (let i = 0; i < 3; i++) {
+      if (i > 0) await new Promise((r) => setTimeout(r, (o.retryDelayMs ?? 2000) * i));
+      try {
+        const r = await doFetch(url.toString(), { headers: { "user-agent": o.userAgent, accept: "application/json", "accept-language": "es" }, redirect: "error", signal: AbortSignal.timeout(20_000) });
+        if (!r.ok) { last = `HTTP ${r.status}`; continue; }
+        return JSON.parse(await r.text());
+      } catch (e) {
+        last = e instanceof SyntaxError ? "respuesta no válida" : "sin conexión";
+      }
     }
+    throw new MunicipalityLookupError(`El buscador de municipios de OpenStreetMap no responde ahora (${last}). Vuelve a intentarlo en unos minutos.`);
+  }
+
+  /**
+   * Alternativa a Nominatim: el término municipal por nombre en Overpass, tolerando vocales, acentos y
+   * grafías castellanas/catalanas («Codinas» → «Codines», «Montornes» → «Montornès», «Lerida» ≠ no).
+   */
+  async function municipalityByOverpass(name: string, overpass: (q: string) => Promise<{ elements: OverpassElement[] } | { error: string }>): Promise<Place | null> {
+    const pattern = looseNamePattern(name);
+    if (!pattern) return null;
+    const q = `[out:json][timeout:40];area["ISO3166-1"="ES"][admin_level=2]->.es;rel(area.es)["boundary"="administrative"]["admin_level"="8"]["name"~"^${pattern}$",i];out tags center 5;`;
+    const data = await overpass(q);
+    if ("error" in data || data.elements.length === 0) return null;
+    const el = data.elements[0];
+    const lat = el.center?.lat ?? el.lat, lon = el.center?.lon ?? el.lon;
+    if (lat == null || lon == null || !inSpain(lat, lon)) return null;
+    const pop = Number(el.tags?.population);
+    return { name: el.tags?.name ?? name, displayName: el.tags?.name ?? name, relationId: el.id, lat, lon, bbox: null, population: Number.isFinite(pop) && pop > 0 ? pop : null };
   }
 
   return {
@@ -83,8 +131,16 @@ export function createOsmClient(o: OsmClientOptions) {
       u.searchParams.set("format", "jsonv2");
       u.searchParams.set("extratags", "1");
       u.searchParams.set("limit", "8");
-      const rows = await nominatim(u);
-      return Array.isArray(rows) ? pick(rows) : null;
+      let rows: NominatimRow[] | NominatimRow | null = null;
+      let lookupError: MunicipalityLookupError | null = null;
+      try { rows = await nominatim(u); } catch (e) { if (e instanceof MunicipalityLookupError) lookupError = e; else throw e; }
+      const found = Array.isArray(rows) && rows.length ? pick(rows, true) : null;
+      if (found) return found;
+      // Sin respuesta útil de Nominatim: se busca el término municipal directamente en OpenStreetMap.
+      const alt = await municipalityByOverpass(query, (q) => this.overpass(q));
+      if (alt) return alt;
+      if (lookupError) throw lookupError;
+      return Array.isArray(rows) && rows.length ? pick(rows) : null;
     },
 
     async municipalityAt(lat: number, lon: number): Promise<Place | null> {

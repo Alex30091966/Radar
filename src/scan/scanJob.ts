@@ -5,7 +5,7 @@ import { ensureSource, getResolution, upsertBusiness } from "@/server/repo";
 import { enqueue, isCancelRequested, JobCancelled, setProgress, type JobRow } from "@/jobs/queue";
 import { isChain, mapOsmElement, OSM_ATTRIBUTION } from "@/providers/osm";
 import { categorize, exclusionReason, SCAN_SELECTORS } from "./categories";
-import { buildScanQuery, createOsmClient, type Place } from "./osmClient";
+import { buildScanQuery, createOsmClient, MunicipalityLookupError, type Place } from "./osmClient";
 
 export interface ScanRow {
   id: number; query: string; place_name: string | null; osm_relation: number | null; lat: number | null; lon: number | null;
@@ -41,7 +41,14 @@ export async function runScanJob(db: DB, job: JobRow, client = osmClientFromConf
   setProgress(db, job.id, "Buscando el municipio");
 
   const coords = scan.query.match(/^@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)$/);
-  const place: Place | null = coords ? await client.municipalityAt(Number(coords[1]), Number(coords[2])) : await client.findMunicipality(scan.query);
+  let place: Place | null;
+  try {
+    place = coords ? await client.municipalityAt(Number(coords[1]), Number(coords[2])) : await client.findMunicipality(scan.query);
+  } catch (e) {
+    if (!(e instanceof MunicipalityLookupError)) throw e;
+    setScan(db, scanId, "fallido", e.message, true);
+    return { status: "fallido" as const, result: null, error: e.message };
+  }
   if (!place) {
     setScan(db, scanId, "no_encontrado", "No se encontró ese municipio en España. Revisa el nombre (por ejemplo, «Montornès del Vallès»).", true);
     return { status: "completado" as const, result: { encontrados: 0 } };

@@ -3,6 +3,7 @@ import { categorize } from "@/scan/categories";
 import { buildScanQuery, createOsmClient } from "@/scan/osmClient";
 import { detectPresence } from "@/scan/presence";
 import { exclusionReason } from "@/scan/categories";
+import { looseNamePattern } from "@/scan/osmClient";
 import { diagnose } from "@/scan/diagnosis";
 import { openDb, setDbForTests, nowIso } from "@/server/db";
 import { resetConfigForTests } from "@/server/config";
@@ -124,5 +125,30 @@ describe("escaneo de un municipio (cliente OSM simulado)", () => {
     const v2 = await run(failFetch, "Montornès");
     expect(v2.scan.status).toBe("fallido");
     expect(v2.scan.status_reason).toMatch(/Vuelve a intentarlo/);
+  });
+
+  it("encuentra el municipio aunque se escriba castellanizado o sin acentos («Codinas» → «Codines»)", async () => {
+    const re = (q: string) => new RegExp(`^${looseNamePattern(q)!.replace(/\\\\/g, "\\")}$`, "i");
+    expect(re("sant feliu de codinas").test("Sant Feliu de Codines")).toBe(true);
+    expect(re("montornes del valles").test("Montornès del Vallès")).toBe(true);
+    expect(re("castellbisbal").test("Castellbisbal")).toBe(true);
+    expect(re("sabadell").test("Terrassa")).toBe(false);
+    let overpassQuery = "";
+    const fetchImpl = (async (url: string, init?: RequestInit) => {
+      if (url.includes("nominatim")) return new Response("[]", { status: 200 });
+      overpassQuery = String((init?.body as URLSearchParams).get("data"));
+      return new Response(JSON.stringify({ elements: [{ type: "relation", id: 340975, center: { lat: 41.69, lon: 2.16 }, tags: { name: "Sant Feliu de Codines", population: "6300" } }] }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const client = createOsmClient({ overpassEndpoints: ["https://overpass.example/api"], nominatimSearchUrl: "https://nominatim.example/search", userAgent: "t", fetchImpl });
+    const p = await client.findMunicipality("sant feliu de codinas");
+    expect(p?.name).toBe("Sant Feliu de Codines");
+    expect(p?.relationId).toBe(340975);
+    expect(overpassQuery).toMatch(/admin_level"="8"/);
+  });
+
+  it("si el buscador de municipios no responde, el escaneo queda «fallido» (no «no encontrado»)", async () => {
+    const fetchImpl = (async (url: string) => url.includes("nominatim") ? new Response("", { status: 429 }) : new Response(JSON.stringify({ elements: [] }), { status: 200 })) as unknown as typeof fetch;
+    const client = createOsmClient({ overpassEndpoints: ["https://overpass.example/api"], nominatimSearchUrl: "https://nominatim.example/search", userAgent: "t", fetchImpl, retryDelayMs: 0 });
+    await expect(client.findMunicipality("Montornès del Vallès")).rejects.toThrow(/no responde/);
   });
 });
