@@ -41,6 +41,8 @@ const schema = z.object({
     .default("https://overpass-api.de/api/interpreter,https://overpass.private.coffee/api/interpreter,https://overpass.kumi.systems/api/interpreter,https://maps.mail.ru/osm/tools/overpass/api/interpreter,https://overpass.openstreetmap.ru/api/interpreter")
     .transform((v) => v.split(",").map((s) => s.trim()).filter(Boolean))
     .pipe(z.array(z.string().url().refine((u) => u.startsWith("https://"), "Solo https")).min(1)),
+  // Google Places API (New). Secreto: solo en .env, nunca en Git.
+  GOOGLE_PLACES_API_KEY: z.string().optional(),
   NOMINATIM_URL: z.string().url().refine((u) => u.startsWith("https://"), "Solo https").default("https://nominatim.openstreetmap.org/search"),
   OSM_USER_AGENT: z.string().min(3).default("Radar/0.1 (herramienta privada de revision de webs)"),
   // Proveedor de demostración: simula caída del buscador web.

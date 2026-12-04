@@ -10,7 +10,7 @@ import { listRecentSearches } from "@/server/repo";
 const Body = z.object({
   postalCode: z.string().max(10),
   sector: z.enum(SECTOR_IDS),
-  source: z.enum(["demo", "osm", "csv"]),
+  source: z.enum(["demo", "google", "osm", "csv"]),
 });
 
 export const POST = route(

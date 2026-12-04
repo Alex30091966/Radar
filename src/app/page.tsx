@@ -19,7 +19,7 @@ export default function Home() {
     <>
       <section className="panel">
         <h1>Buscar negocios por código postal</h1>
-        <SearchForm sources={providers} defaultSource={c.APP_MODE === "demo" ? "demo" : c.OSM_ENABLED ? "osm" : "csv"} />
+        <SearchForm sources={providers} defaultSource={c.APP_MODE === "demo" ? "demo" : c.GOOGLE_PLACES_API_KEY ? "google" : c.OSM_ENABLED ? "osm" : "csv"} />
         <div className="notice small">
           <strong>Modo {c.APP_MODE === "demo" ? "Demo" : "Datos reales"}.</strong>{" "}
           {c.APP_MODE === "demo"

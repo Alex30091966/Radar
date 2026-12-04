@@ -242,7 +242,15 @@ el siguiente). Condiciones y límites:
 - OSM no confirma si un negocio sigue abierto (estado «desconocido»).
 - Servidor público de uso razonable: si responde «saturado», espera unos minutos.
 
-Google Places sigue **pendiente**: requiere clave, facturación y aceptar términos.
+**Google Places (preparada, necesita tu clave).** La fuente más completa. Para activarla:
+
+1. En Google Cloud Console crea un proyecto, activa la facturación y habilita «Places API (New)».
+2. Crea una clave de API y restríngela a «Places API (New)».
+3. Pon `GOOGLE_PLACES_API_KEY=<tu clave>` en `.env` (nunca en Git) y reinicia `npm run dev`.
+
+Cada página de 20 resultados con teléfono y web se factura como «Text Search Enterprise»
+(una búsqueda general hace entre 3 y 20 consultas). Por los términos de Google, los datos
+de esta fuente se guardan con atribución pero **no se exportan**.
 Notas sobre Google Places (condiciones específicas de Google Maps Platform,
 modificadas el 15-10-2026; revisar las del EEE si la cuenta factura en el EEE):
 
