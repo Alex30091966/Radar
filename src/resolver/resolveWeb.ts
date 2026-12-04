@@ -2,7 +2,7 @@ import type { DB } from "@/server/db";
 import type { WebSearchProvider } from "@/providers/types";
 import type { GateFetchResult } from "@/net/fetchViaGate";
 import { classifyUrl, URL_KIND_LABEL } from "./classifyUrl";
-import { hasForm, links, pageTitle, visibleText, EMAIL_IN_TEXT } from "./html";
+import { hasForm, links, pageTitle, visibleText, EMAIL_IN_TEXT, PHONE_IN_TEXT } from "./html";
 import { addressKey, isRoleEmail, nameTokens, normalizeEmail, normalizePhone, stripAccents } from "@/domain/normalize";
 import {
   getBusiness,
@@ -75,11 +75,27 @@ export function scorePage(b: Pick<BusinessRow, "name" | "phone_raw" | "address" 
   return { score: signals.reduce((s, x) => s + x.peso, 0), signals };
 }
 
+/** Teléfonos españoles visibles en la página (normalizados). */
+export function pagePhones(html: string): string[] {
+  const found = new Set<string>();
+  for (const l of links(html, "http://x.invalid/")) if (l.href.startsWith("tel:")) {
+    const n = normalizePhone(l.href.slice(4));
+    if (n) found.add(n);
+  }
+  for (const m of visibleText(html).match(PHONE_IN_TEXT) ?? []) {
+    const n = normalizePhone(m);
+    if (n) found.add(n);
+  }
+  return [...found];
+}
+
 /** Atribución: teléfono o dirección coincidentes, junto al nombre. */
-function decide(signals: Signal[]): "aceptado" | "dudoso" | "descartado" {
+function decide(signals: Signal[], conflictingPhone: boolean): "aceptado" | "dudoso" | "descartado" {
   const has = (t: Signal["tipo"]) => signals.some((s) => s.tipo === t);
   if ((has("telefono") || has("direccion")) && has("nombre")) return "aceptado";
   if (has("telefono") && has("direccion")) return "aceptado";
+  // Homónimo: la página publica otro teléfono y no coincide la dirección.
+  if (conflictingPhone && !has("telefono") && !has("direccion")) return "descartado";
   if (has("nombre") || has("telefono") || has("direccion")) return "dudoso";
   return "descartado";
 }
@@ -187,7 +203,10 @@ export async function resolveBusinessWeb(deps: ResolveDeps, businessId: number):
         }
       }
     }
-    const decision = manualAccepted ? "aceptado" : decide(signals);
+    const ownPhone = b.phone_raw ? normalizePhone(b.phone_raw) : null;
+    const phones = pagePhones(res.body);
+    const conflictingPhone = !!ownPhone && phones.length > 0 && !phones.includes(ownPhone);
+    const decision = manualAccepted ? "aceptado" : decide(signals, conflictingPhone);
     saveCandidate(db, {
       business_id: b.id, url, origin, url_kind: "web", signals, score, decision,
       decision_reason:
@@ -195,7 +214,9 @@ export async function resolveBusinessWeb(deps: ResolveDeps, businessId: number):
           ? manualAccepted ? "Decisión manual previa" : "Coinciden nombre y teléfono o dirección"
           : decision === "dudoso"
             ? "Hay coincidencias parciales, pero no bastan para atribuirla"
-            : "No coinciden teléfono, dirección ni nombre: probablemente es otro negocio",
+            : conflictingPhone
+              ? "La página publica otro teléfono y otra dirección: probablemente es un negocio homónimo"
+              : "No coinciden teléfono, dirección ni nombre: probablemente es otro negocio",
       decided_by: manualAccepted ? "manual" : "automatico",
     });
     if (decision === "aceptado" && !accepted) accepted = { url, locationUrl, html: res.body };
@@ -249,15 +270,20 @@ function sameSite(a: string, b: string) {
 
 async function collectWebContacts(deps: ResolveDeps, b: BusinessRow, url: string, homeHtml: string, locationUrl: string | null) {
   const { db } = deps;
+  // Un único reintento ante errores transitorios (5xx o sin respuesta).
+  const get = async (u: string) => {
+    const r = await deps.fetcher!(u);
+    return !r.ok && !r.blocked && (r.status === null || r.status >= 500) ? deps.fetcher!(u) : r;
+  };
   const allowExport = !!getSource(db, WEB_SOURCE_ID)?.allow_export;
   const pages: { url: string; html: string }[] = [{ url, html: homeHtml }];
   if (locationUrl && deps.fetcher) {
-    const r = await deps.fetcher(locationUrl);
+    const r = await get(locationUrl);
     if (r.ok) pages.push({ url: r.finalUrl, html: r.body });
   }
   const contactLink = links(homeHtml, url).find((l) => /contact/i.test(l.text + " " + l.href) && sameSite(l.href, url));
   if (contactLink && deps.fetcher) {
-    const r = await deps.fetcher(contactLink.href);
+    const r = await get(contactLink.href);
     if (r.ok) pages.push({ url: r.finalUrl, html: r.body });
   }
   const officialHost = new URL(url).hostname.replace(/^www\./, "");

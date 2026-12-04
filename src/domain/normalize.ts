@@ -9,6 +9,7 @@ const STOP = new Set(["de", "del", "la", "el", "los", "las", "y", "sl", "s.l.", 
 /** Clave de nombre comercial: minúsculas, sin tildes ni signos ni palabras vacías. */
 export function nameKey(name: string): string {
   return stripAccents(name.toLowerCase())
+    .replace(/(^|[\s,])(s\.\s?l\.?(\s?u\.?)?|s\.\s?a\.?|s\.\s?c\.?)(?=\s|$)/g, " ")
     .replace(/[^a-z0-9ñ ]+/g, " ")
     .split(/\s+/)
     .filter((w) => w && !STOP.has(w))

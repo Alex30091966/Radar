@@ -142,8 +142,9 @@ export function createEgressGate(opts: GateOptions) {
       clientSocket.end("HTTP/1.1 403 Forbidden\r\nx-radar-gate: bloqueado\r\n\r\n");
     };
     if (!hostPart || !Number.isInteger(port)) return fail("Destino no válido");
-    if (port !== 443) return fail("Solo se admite el puerto 443 en túneles");
-    const d = await decide(hostPart, port, "https");
+    // Túneles solo a los puertos web estándar (80 para http, 443 para https).
+    if (port !== 443 && port !== 80) return fail("Solo se admiten los puertos 80 y 443 en túneles");
+    const d = await decide(hostPart, port, port === 443 ? "https" : "http");
     if (!d.ok) return fail(d.reason);
     if (!acquire(hostPart)) {
       clientSocket.end("HTTP/1.1 429 Too Many Requests\r\nretry-after: 2\r\n\r\n");
