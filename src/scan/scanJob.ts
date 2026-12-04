@@ -50,7 +50,7 @@ export async function runScanJob(db: DB, job: JobRow, client = osmClientFromConf
     return { status: "fallido" as const, result: null, error: e.message };
   }
   if (!place) {
-    setScan(db, scanId, "no_encontrado", "No se encontró ese municipio en España. Revisa el nombre (por ejemplo, «Montornès del Vallès»).", true);
+    setScan(db, scanId, "no_encontrado", "No se encontró ese municipio en Cataluña. Revisa el nombre (por ejemplo, «Montornès del Vallès»).", true);
     return { status: "completado" as const, result: { encontrados: 0 } };
   }
   db.prepare("UPDATE scans SET place_name = ?, osm_relation = ?, lat = ?, lon = ?, bbox = ?, population = ? WHERE id = ?")

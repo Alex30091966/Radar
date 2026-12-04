@@ -114,7 +114,7 @@ export function createOsmClient(o: OsmClientOptions) {
   async function municipalityByOverpass(name: string, overpass: (q: string) => Promise<{ elements: OverpassElement[] } | { error: string }>): Promise<Place | null> {
     const pattern = looseNamePattern(name);
     if (!pattern) return null;
-    const q = `[out:json][timeout:40];area["ISO3166-1"="ES"][admin_level=2]->.es;rel(area.es)["boundary"="administrative"]["admin_level"="8"]["name"~"^${pattern}$",i];out tags center 5;`;
+    const q = `[out:json][timeout:40];area["ISO3166-2"="ES-CT"]->.es;rel(area.es)["boundary"="administrative"]["admin_level"="8"]["name"~"^${pattern}$",i];out tags center 5;`;
     const data = await overpass(q);
     if ("error" in data || data.elements.length === 0) return null;
     const el = data.elements[0];
@@ -132,6 +132,9 @@ export function createOsmClient(o: OsmClientOptions) {
       u.searchParams.set("format", "jsonv2");
       u.searchParams.set("extratags", "1");
       u.searchParams.set("limit", "8");
+      // Radar trabaja solo en Cataluña: se limita la búsqueda a su territorio.
+      u.searchParams.set("viewbox", "0.15,42.87,3.35,40.52");
+      u.searchParams.set("bounded", "1");
       let rows: NominatimRow[] | NominatimRow | null = null;
       let lookupError: MunicipalityLookupError | null = null;
       try { rows = await nominatim(u); } catch (e) { if (e instanceof MunicipalityLookupError) lookupError = e; else throw e; }
