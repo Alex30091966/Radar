@@ -26,6 +26,13 @@ Registro para retomar el trabajo desde el último punto (regla de continuidad).
   y activar `AUDITS_ENABLED=true`, `AUDIT_ISOLATION_CONFIRMED=true`, `AUDIT_GATE_URL`.
 - Arranque en Windows/PowerShell no probado en una máquina Windows real (sí en Linux).
 
+## 2026-12-04 (tarde)
+- Corrida en el Windows de alex (C:\Users\user\proyectos\Radar, APP_MODE=real, SEARCH_RESULT_LIMIT=50).
+- OSM: búsqueda general de pymes por caja de 1,5 km alrededor del centro del CP (Nominatim), cadenas fuera,
+  5 servidores Overpass en cascada. Probado: 48 negocios en 08170, 50 en 08160 (pocos con web).
+- Google Places (src/providers/googlePlaces.ts) programado; falta la clave de alex (GOOGLE_PLACES_API_KEY).
+- Ideas pendientes: mostrar el tipo concreto de comercio en vez de «otros»; buscador de webs en modo real.
+
 ## Siguiente paso
 Revisión de alex. Si da clave de Google Places y acepta términos: implementar
 `src/providers/googlePlaces.ts` según la interfaz de `src/providers/types.ts`.
