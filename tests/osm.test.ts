@@ -26,9 +26,11 @@ describe("fuente OpenStreetMap", () => {
     const q = buildOverpassQuery("28012", "peluquerias", 20);
     expect(q).toContain('nwr["addr:postcode"="28012"](area.es)->.cp');
     expect(q).toContain('nwr["shop"="hairdresser"]["name"](around.cp:250)');
-    expect(buildOverpassQuery("08170", "peluquerias", 20, { lat: 41.54, lon: 2.26 })).toContain("around:1500,41.540000,2.260000");
+    const fast = buildOverpassQuery("08170", "todos", 20, { lat: 41.54, lon: 2.26 });
+    expect(fast).toMatch(/\[bbox:41\.52\d+,2\.24\d+,41\.55\d+,2\.27\d+\]/);
+    expect(fast).toContain('nwr["craft"]["name"]');
     expect(q).not.toContain("dentist");
-    expect(buildOverpassQuery("28012", "todos", 20)).toContain("dentist");
+    expect(buildOverpassQuery("28012", "todos", 20)).toContain('nwr["shop"]');
     expect(() => buildOverpassQuery('28012"];out;', "peluquerias", 20)).toThrow();
   });
 
@@ -87,7 +89,7 @@ describe("fuente OpenStreetMap", () => {
       urls.push(url);
       if (url.startsWith("https://nom.example/")) return new Response(JSON.stringify([{ lat: "41.54", lon: "2.26" }]), { status: 200 });
       const q = new URLSearchParams(String(init?.body)).get("data") ?? "";
-      if (q.includes("around:1500")) return new Response(JSON.stringify({ elements: [{ type: "node", id: 9, tags: { shop: "hairdresser", name: "Peluquería Cerca" } }] }), { status: 200 });
+      if (q.includes("[bbox:")) return new Response(JSON.stringify({ elements: [{ type: "node", id: 9, tags: { shop: "hairdresser", name: "Peluquería Cerca" } }] }), { status: 200 });
       return new Response(JSON.stringify({ elements: [] }), { status: 200 });
     }) as unknown as typeof fetch;
     const p = createOsmProvider({ endpoints: ["https://a.example/"], nominatimUrl: "https://nom.example/search", userAgent: "t", fetchImpl: f });
@@ -95,5 +97,20 @@ describe("fuente OpenStreetMap", () => {
     expect(r.kind === "ok" && r.businesses.map((b) => b.name)).toEqual(["Peluquería Cerca"]);
     expect(r.kind === "ok" && r.partialReason).toMatch(/1,5 km/);
     expect(urls.some((u) => u.includes("postalcode=08170"))).toBe(true);
+  });
+
+  it("búsqueda general: clasifica en «otros» y excluye cadenas", async () => {
+    const els = { elements: [
+      { type: "node", id: 1, tags: { shop: "bakery", name: "Forn Local", "addr:postcode": "08160" } },
+      { type: "node", id: 2, tags: { shop: "supermarket", name: "Cadena SA", "brand:wikidata": "Q1" } },
+      { type: "node", id: 3, tags: { craft: "carpenter", name: "Fusteria Pep" } },
+    ] };
+    const f = (async (url: string) => url.startsWith("https://nom.example/")
+      ? new Response(JSON.stringify([{ lat: "41.53", lon: "2.24" }]), { status: 200 })
+      : new Response(JSON.stringify(els), { status: 200 })) as unknown as typeof fetch;
+    const p = createOsmProvider({ endpoints: ["https://a.example/"], nominatimUrl: "https://nom.example/search", userAgent: "t", fetchImpl: f });
+    const r = await p.search({ country: "ES", postalCode: "08160", sector: "todos", limit: 20 });
+    expect(r.kind === "ok" && r.businesses.map((b) => [b.name, b.sector])).toEqual([["Forn Local", "otros"], ["Fusteria Pep", "otros"]]);
+    expect(r.kind === "ok" && r.partialReason).toMatch(/1 cadena/);
   });
 });

@@ -6,11 +6,12 @@ export const SECTORS = [
   { id: "floristerias", label: "Floristerías" },
   { id: "restaurantes", label: "Restaurantes" },
   { id: "clinicas_dentales", label: "Clínicas dentales" },
-  { id: "todos", label: "Todos los sectores" },
+  { id: "otros", label: "Otros comercios" },
+  { id: "todos", label: "Todos los comercios (pymes)" },
 ] as const;
 export type SectorId = (typeof SECTORS)[number]["id"];
 export const SECTOR_IDS = SECTORS.map((s) => s.id) as [SectorId, ...SectorId[]];
-export const DEFAULT_SECTOR: SectorId = "peluquerias";
+export const DEFAULT_SECTOR: SectorId = "todos";
 
 export function sectorLabel(id: string): string {
   return SECTORS.find((s) => s.id === id)?.label ?? id;

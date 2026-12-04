@@ -12,14 +12,29 @@ export const OSM_ATTRIBUTION = "© colaboradores de OpenStreetMap (ODbL)";
 
 type Sector = Exclude<SectorId, "todos">;
 
-/** Etiquetas OSM por sector. */
-const SECTOR_TAGS: Record<Sector, [string, string][]> = {
+/** Etiquetas OSM por sector (para clasificar y para búsquedas de un sector concreto). */
+const SECTOR_TAGS: Record<Exclude<Sector, "otros">, [string, string][]> = {
   peluquerias: [["shop", "hairdresser"]],
   talleres: [["shop", "car_repair"]],
   floristerias: [["shop", "florist"]],
   restaurantes: [["amenity", "restaurant"]],
   clinicas_dentales: [["amenity", "dentist"], ["healthcare", "dentist"]],
 };
+
+/**
+ * Búsqueda general de pequeños y medianos comercios: tiendas, oficios, hostelería, salud,
+ * servicios profesionales, gimnasios y alojamientos. Las cadenas se descartan después
+ * (las que OSM identifica con `brand:wikidata`).
+ */
+const GENERAL_SELECTORS = [
+  `["shop"]["shop"!~"^(vacant|no|mall|department_store|kiosk)$"]`,
+  `["craft"]`,
+  `["amenity"~"^(restaurant|cafe|bar|pub|fast_food|ice_cream|dentist|clinic|doctors|veterinary|pharmacy|driving_school|language_school|music_school|car_wash|car_rental|childcare|kindergarten)$"]`,
+  `["office"~"^(lawyer|accountant|estate_agent|architect|insurance|tax_advisor|travel_agent|it|consulting|financial|notary|graphic_design|marketing|employment_agency|property_management|company)$"]`,
+  `["healthcare"]`,
+  `["leisure"~"^(fitness_centre|sports_centre|dance)$"]`,
+  `["tourism"~"^(hotel|guest_house|hostel|apartment)$"]`,
+];
 
 export interface OsmElement {
   type: "node" | "way" | "relation";
@@ -38,21 +53,36 @@ export interface OsmOptions {
   fetchImpl?: typeof fetch;
 }
 
+function selectors(sector: SectorId): string[] {
+  if (sector === "todos" || sector === "otros") return GENERAL_SELECTORS;
+  return SECTOR_TAGS[sector].map(([k, v]) => `["${k}"="${v}"]`);
+}
+
+/** Caja de ~radio km alrededor de un punto: [sur, oeste, norte, este]. */
+export function bboxAround(lat: number, lon: number, km: number): [number, number, number, number] {
+  const dLat = km / 111.32;
+  const dLon = km / (111.32 * Math.cos((lat * Math.PI) / 180));
+  return [lat - dLat, lon - dLon, lat + dLat, lon + dLon];
+}
+
 /**
- * Consulta Overpass. Sin `near`: negocios del sector a menos de 250 m de cualquier elemento con
- * `addr:postcode`=CP, o dentro de un límite (municipio o zona postal) etiquetado con ese CP.
- * Con `near` (centro aproximado del CP según Nominatim): negocios en un radio de 1,5 km.
+ * Consulta Overpass.
+ * - Con `near` (centro del CP según Nominatim): una sola consulta por caja geográfica, la forma
+ *   más rápida que admite Overpass.
+ * - Sin `near` (Nominatim no disponible): negocios a menos de 250 m de direcciones con ese CP o
+ *   dentro de un límite (municipio o zona postal) etiquetado con ese CP. Más lenta.
  * Los que no declaran CP quedan «por verificar»; los que declaran otro CP se descartan después.
  */
-export function buildOverpassQuery(postalCode: string, sector: SectorId, limit: number, near?: { lat: number; lon: number }): string {
+export function buildOverpassQuery(postalCode: string, sector: SectorId, limit: number, near?: { lat: number; lon: number }, radiusKm = 1.5): string {
   if (!/^\d{5}$/.test(postalCode)) throw new Error("Código postal no válido");
-  const sectors = sector === "todos" ? (Object.keys(SECTOR_TAGS) as Sector[]) : [sector as Sector];
-  const max = Math.min(limit * 4, 400);
-  const sel = (filter: string) => sectors.flatMap((s) => SECTOR_TAGS[s].map(([k, v]) => `nwr["${k}"="${v}"]["name"]${filter};`)).join("");
+  const max = Math.min(limit * 8, 1000);
+  const sels = selectors(sector);
   if (near) {
     if (!Number.isFinite(near.lat) || !Number.isFinite(near.lon)) throw new Error("Coordenadas no válidas");
-    return `[out:json][timeout:60];(${sel(`(around:1500,${near.lat.toFixed(6)},${near.lon.toFixed(6)})`)});out tags center ${max};`;
+    const bb = bboxAround(near.lat, near.lon, radiusKm).map((n) => n.toFixed(5)).join(",");
+    return `[out:json][timeout:40][bbox:${bb}];(${sels.map((f) => `nwr${f}["name"];`).join("")});out tags center ${max};`;
   }
+  const sel = (filter: string) => sels.map((f) => `nwr${f}["name"]${filter};`).join("");
   return (
     `[out:json][timeout:60];area["ISO3166-1"="ES"][admin_level=2]->.es;` +
     `nwr["addr:postcode"="${postalCode}"](area.es)->.cp;` +
@@ -65,7 +95,13 @@ function sectorOf(tags: Record<string, string>): Sector | null {
   for (const [s, list] of Object.entries(SECTOR_TAGS) as [Sector, [string, string][]][]) {
     if (list.some(([k, v]) => tags[k] === v)) return s;
   }
-  return null;
+  const general = ["shop", "craft", "amenity", "office", "healthcare", "leisure", "tourism"];
+  return general.some((k) => tags[k]) ? "otros" : null;
+}
+
+/** Cadena o franquicia identificada por OSM (no es pyme local). */
+export function isChain(tags: Record<string, string>): boolean {
+  return Boolean(tags["brand:wikidata"] || tags["operator:wikidata"]);
 }
 
 const first = (v: string | undefined) => (v ? v.split(";")[0].trim() || null : null);
@@ -198,23 +234,29 @@ export function createOsmProvider(opts: OsmOptions): BusinessProvider {
         }
       }
 
-      let data = await overpass(buildOverpassQuery(q.postalCode, q.sector, q.limit));
-      if (!data) return { kind: "no_disponible", reason: `OpenStreetMap no disponible ahora (${failures.join("; ")}); vuelve a intentarlo en unos minutos` };
+      // 1) Centro del CP (Nominatim) y una sola consulta por caja: rápida.
+      // 2) Si no hay centro, consulta por direcciones con ese CP (más lenta).
+      const center = await postcodeCenter();
       let usedCenter = false;
-      if (data.elements.length === 0) {
-        const center = await postcodeCenter();
-        if (center) {
-          const d2 = await overpass(buildOverpassQuery(q.postalCode, q.sector, q.limit, center));
-          if (d2) { data = d2; usedCenter = true; }
-        }
+      let data: { elements: OsmElement[]; remark?: string } | null = null;
+      if (center) {
+        data = await overpass(buildOverpassQuery(q.postalCode, q.sector, q.limit, center));
+        usedCenter = Boolean(data);
       }
+      if (!data || data.elements.length === 0) {
+        const d2 = await overpass(buildOverpassQuery(q.postalCode, q.sector, q.limit));
+        if (d2 && (d2.elements.length > 0 || !data)) { data = d2; usedCenter = false; }
+      }
+      if (!data) return { kind: "no_disponible", reason: `OpenStreetMap no disponible ahora (${failures.join("; ")}); vuelve a intentarlo en unos minutos` };
 
+      let chains = 0;
       const seen = new Set<string>();
       const exact: SourceBusiness[] = [];
       const near: SourceBusiness[] = [];
       for (const el of data.elements) {
         const b = mapOsmElement(el);
         if (!b) continue;
+        if (isChain(el.tags ?? {})) { chains++; continue; }
         if (b.postalCode && b.postalCode !== q.postalCode) continue; // declara otro CP
         const key = `${b.name.toLowerCase()}|${(b.address ?? "").toLowerCase()}`;
         if (seen.has(key)) continue;
@@ -224,7 +266,8 @@ export function createOsmProvider(opts: OsmOptions): BusinessProvider {
       const businesses = [...exact, ...near].slice(0, q.limit);
       const reasons: string[] = [];
       if (near.length) reasons.push(`${Math.min(near.length, Math.max(0, q.limit - exact.length))} negocio(s) cercanos sin CP declarado en OpenStreetMap: CP por verificar`);
-      if (usedCenter) reasons.push("Zona aproximada: radio de 1,5 km alrededor del centro del CP");
+      if (usedCenter) reasons.push("Zona: 1,5 km alrededor del centro del CP");
+      if (chains) reasons.push(`${chains} cadena(s) o franquicia(s) excluida(s)`);
       if (data.remark && /timed out/i.test(data.remark)) reasons.push("OpenStreetMap cortó la consulta antes de terminar; puede haber más negocios");
       return { kind: "ok", businesses, partialReason: reasons.length ? reasons.join(" · ") : undefined };
     },
