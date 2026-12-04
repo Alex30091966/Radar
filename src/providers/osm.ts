@@ -28,7 +28,8 @@ export interface OsmElement {
 }
 
 export interface OsmOptions {
-  endpoint: string;
+  /** Servidores Overpass por orden de preferencia; si uno falla o está saturado, se prueba el siguiente. */
+  endpoints: string[];
   userAgent: string;
   timeoutMs?: number;
   maxBytes?: number;
@@ -117,20 +118,27 @@ export function createOsmProvider(opts: OsmOptions): BusinessProvider {
     },
     async search(q: SearchQuery): Promise<SearchOutcome> {
       const body = new URLSearchParams({ data: buildOverpassQuery(q.postalCode, q.sector, q.limit) });
-      let res: Response;
-      try {
-        res = await doFetch(opts.endpoint, {
-          method: "POST",
-          headers: { "content-type": "application/x-www-form-urlencoded", "user-agent": opts.userAgent, accept: "application/json" },
-          body,
-          redirect: "error",
-          signal: AbortSignal.timeout(opts.timeoutMs ?? 40_000),
-        });
-      } catch {
-        return { kind: "no_disponible", reason: "No se pudo contactar con OpenStreetMap (Overpass)" };
+      let res: Response | null = null;
+      const failures: string[] = [];
+      for (const endpoint of opts.endpoints) {
+        let host = endpoint;
+        try { host = new URL(endpoint).host; } catch { /* se informa tal cual */ }
+        try {
+          const r = await doFetch(endpoint, {
+            method: "POST",
+            headers: { "content-type": "application/x-www-form-urlencoded", "user-agent": opts.userAgent, accept: "application/json" },
+            body,
+            redirect: "error",
+            signal: AbortSignal.timeout(opts.timeoutMs ?? 40_000),
+          });
+          if (r.ok) { res = r; break; }
+          failures.push(`${host}: ${r.status === 429 || r.status >= 500 ? `saturado o caído (${r.status})` : `respondió ${r.status}`}`);
+          if (r.status !== 429 && r.status < 500) break; // error de la consulta: otro servidor daría lo mismo
+        } catch {
+          failures.push(`${host}: sin conexión`);
+        }
       }
-      if (res.status === 429 || res.status === 504) return { kind: "no_disponible", reason: "OpenStreetMap está saturado; vuelve a intentarlo en unos minutos" };
-      if (!res.ok) return { kind: "no_disponible", reason: `OpenStreetMap respondió ${res.status}` };
+      if (!res) return { kind: "no_disponible", reason: `OpenStreetMap no disponible ahora (${failures.join("; ")}); vuelve a intentarlo en unos minutos` };
       const text = await res.text();
       if (text.length > (opts.maxBytes ?? 5_000_000)) return { kind: "no_disponible", reason: "Respuesta de OpenStreetMap demasiado grande" };
       let data: { elements?: OsmElement[]; remark?: string };

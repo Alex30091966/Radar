@@ -231,7 +231,8 @@ Mientras tanto, la demo y los datos importados siguen operativos.
 
 **OpenStreetMap (operativa, sin clave ni coste).** Con `APP_MODE=real` en `.env`,
 la fuente «OpenStreetMap» aparece en el buscador y consulta la API pública Overpass
-(`OSM_OVERPASS_URL`). Condiciones y límites:
+(`OSM_OVERPASS_URL`, varios servidores separados por comas; si uno está caído se usa
+el siguiente). Condiciones y límites:
 
 - Datos bajo licencia **ODbL**: se guardan y exportan, pero al reutilizarlos o
   publicarlos hay que citar «© colaboradores de OpenStreetMap».

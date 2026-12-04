@@ -36,7 +36,11 @@ const schema = z.object({
   CSV_MAX_ROWS: z.coerce.number().int().min(1).max(20_000).default(2000),
   // Fuente real OpenStreetMap (Overpass): sin clave. Solo en modo real.
   OSM_ENABLED: z.enum(["true", "false", "1", "0", ""]).optional().transform((v) => v === undefined || v === "" || v === "true" || v === "1"),
-  OSM_OVERPASS_URL: z.string().url().default("https://overpass-api.de/api/interpreter"),
+  OSM_OVERPASS_URL: z
+    .string()
+    .default("https://overpass-api.de/api/interpreter,https://overpass.private.coffee/api/interpreter,https://overpass.kumi.systems/api/interpreter")
+    .transform((v) => v.split(",").map((s) => s.trim()).filter(Boolean))
+    .pipe(z.array(z.string().url().refine((u) => u.startsWith("https://"), "Solo https")).min(1)),
   OSM_USER_AGENT: z.string().min(3).default("Radar/0.1 (herramienta privada de revision de webs)"),
   // Proveedor de demostración: simula caída del buscador web.
   DEMO_WEBSEARCH_DOWN: boolish,

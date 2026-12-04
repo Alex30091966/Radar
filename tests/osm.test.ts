@@ -38,7 +38,7 @@ describe("fuente OpenStreetMap", () => {
 
   it("filtra por CP, quita duplicados y respeta el límite", async () => {
     const { f, calls } = fakeFetch(200, sample);
-    const p = createOsmProvider({ endpoint: "https://overpass.example/api/interpreter", userAgent: "Radar/test", fetchImpl: f });
+    const p = createOsmProvider({ endpoints: ["https://overpass.example/api/interpreter"], userAgent: "Radar/test", fetchImpl: f });
     const r = await p.search({ country: "ES", postalCode: "28012", sector: "todos", limit: 20 });
     expect(r.kind).toBe("ok");
     if (r.kind !== "ok") return;
@@ -47,9 +47,18 @@ describe("fuente OpenStreetMap", () => {
   });
 
   it("informa de saturación y respuestas no válidas sin lanzar", async () => {
-    const p429 = createOsmProvider({ endpoint: "https://x.example/", userAgent: "t", fetchImpl: fakeFetch(429, "").f });
+    const p429 = createOsmProvider({ endpoints: ["https://x.example/"], userAgent: "t", fetchImpl: fakeFetch(429, "").f });
     expect((await p429.search({ country: "ES", postalCode: "28012", sector: "peluquerias", limit: 5 })).kind).toBe("no_disponible");
-    const pBad = createOsmProvider({ endpoint: "https://x.example/", userAgent: "t", fetchImpl: fakeFetch(200, "<html>").f });
+    const pBad = createOsmProvider({ endpoints: ["https://x.example/"], userAgent: "t", fetchImpl: fakeFetch(200, "<html>").f });
     expect((await pBad.search({ country: "ES", postalCode: "28012", sector: "peluquerias", limit: 5 })).kind).toBe("no_disponible");
+  });
+
+  it("si un servidor está caído prueba el siguiente", async () => {
+    let n = 0;
+    const f = (async () => (++n === 1 ? new Response("", { status: 502 }) : new Response(JSON.stringify(sample), { status: 200 }))) as unknown as typeof fetch;
+    const p = createOsmProvider({ endpoints: ["https://a.example/", "https://b.example/"], userAgent: "t", fetchImpl: f });
+    const r = await p.search({ country: "ES", postalCode: "28012", sector: "peluquerias", limit: 5 });
+    expect(r.kind).toBe("ok");
+    expect(n).toBe(2);
   });
 });
