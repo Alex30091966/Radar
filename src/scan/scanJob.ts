@@ -20,6 +20,11 @@ function setScan(db: DB, id: number, status: string, reason: string | null, fini
   db.prepare("UPDATE scans SET status = ?, status_reason = ?, finished_at = CASE WHEN ? THEN ? ELSE finished_at END WHERE id = ?").run(status, reason, finished ? 1 : 0, nowIso(), id);
 }
 
+/** Fecha del último cambio en la comprobación de webs: lo comprobado antes se vuelve a comprobar. */
+export const WEB_CHECKER_UPDATED_AT = "2026-12-04T19:00:00.000Z";
+
+const fold = (v: string) => v.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
 const KEEP_TAGS = ["shop", "amenity", "office", "craft", "healthcare", "leisure", "tourism", "opening_hours", "contact:whatsapp", "contact:instagram", "contact:facebook", "cuisine"];
 
 export function osmClientFromConfig(fetchImpl?: typeof fetch) {
@@ -69,12 +74,18 @@ export async function runScanJob(db: DB, job: JobRow, client = osmClientFromConf
   let publicPlaces = 0;
   let badNames = 0;
   let added = 0;
-  const cutoff = new Date(Date.now() - c.WEB_RECHECK_DAYS * 86_400_000).toISOString();
+  // Una comprobación se reutiliza si es reciente y posterior al último cambio del comprobador de webs.
+  const recheck = new Date(Date.now() - c.WEB_RECHECK_DAYS * 86_400_000).toISOString();
+  const cutoff = recheck > WEB_CHECKER_UPDATED_AT ? recheck : WEB_CHECKER_UPDATED_AT;
+  const placeKey = fold(place.name);
   for (const el of data.elements) {
     if (isCancelRequested(db, job.id)) throw new JobCancelled();
     const tags = el.tags ?? {};
     if (isChain(tags)) { chains++; continue; }
-    const excl = exclusionReason(tags);
+    // Servicios municipales con el nombre del pueblo (p. ej. «Ràdio Montornès»).
+    const nm = fold(tags.name ?? "");
+    const municipalService = /^(radio|televisio|television|tv|museu|museo|arxiu|archivo|escola|oficina|punt|servei|servicio|deixalleria|policia|bombers)\b/.test(nm) && nm.includes(placeKey.split(" ")[0]);
+    const excl = municipalService ? "publico" : exclusionReason(tags);
     if (excl === "publico") { publicPlaces++; continue; }
     if (excl === "nombre") { badNames++; continue; }
     const b = mapOsmElement({ type: el.type, id: el.id, tags });
