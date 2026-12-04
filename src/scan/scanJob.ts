@@ -27,7 +27,7 @@ export function osmClientFromConfig(fetchImpl?: typeof fetch) {
   return createOsmClient({ overpassEndpoints: c.OSM_OVERPASS_URL, nominatimSearchUrl: c.NOMINATIM_URL, userAgent: c.OSM_USER_AGENT, fetchImpl });
 }
 
-export async function runScanJob(db: DB, job: JobRow, client = osmClientFromConfig()) {
+export async function runScanJob(db: DB, job: JobRow, client = osmClientFromConfig(), retryDelayMs = 20_000) {
   const { scanId } = JSON.parse(job.payload) as { scanId: number };
   const scan = getScan(db, scanId);
   if (!scan) return { status: "fallido" as const, result: null, error: "Escaneo no encontrado" };
@@ -45,7 +45,19 @@ export async function runScanJob(db: DB, job: JobRow, client = osmClientFromConf
     .run(place.name, place.relationId, place.lat, place.lon, place.bbox ? JSON.stringify(place.bbox) : null, place.population, scanId);
 
   setProgress(db, job.id, `Rastreando comercios de ${place.name}`);
-  const data = await client.overpass(buildScanQuery(place, SCAN_SELECTORS, Math.min(c.SCAN_MAX_BUSINESSES * 2, 8000)));
+  const query = buildScanQuery(place, SCAN_SELECTORS, Math.min(c.SCAN_MAX_BUSINESSES * 2, 8000));
+  // Los servidores públicos de OpenStreetMap fallan a ratos: hasta 3 rondas por todos ellos, con pausa entre rondas.
+  let data = await client.overpass(query, { nonEmpty: true });
+  for (let round = 1; round < 3 && "error" in data; round++) {
+    if (isCancelRequested(db, job.id)) throw new JobCancelled();
+    setProgress(db, job.id, `OpenStreetMap no responde bien; reintento ${round} de 2`);
+    await new Promise((r) => setTimeout(r, retryDelayMs));
+    data = await client.overpass(query, { nonEmpty: true });
+  }
+  if (!("error" in data) && data.elements.length === 0) {
+    setScan(db, scanId, "fallido", `Ningún servidor de OpenStreetMap devolvió comercios para ${place.name}. Vuelve a intentarlo en unos minutos.`, true);
+    return { status: "fallido" as const, result: null, error: "Sin resultados de OpenStreetMap" };
+  }
   if ("error" in data) {
     setScan(db, scanId, "fallido", data.error, true);
     return { status: "fallido" as const, result: null, error: data.error };

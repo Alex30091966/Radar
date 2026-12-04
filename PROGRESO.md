@@ -56,3 +56,5 @@ Revisión de alex. Si da clave de Google Places y acepta términos: implementar
 - Fuera equipamientos públicos (CAP, CEM, centros juveniles, operador Ajuntament/ICS…) y fichas con nombre basura («B», «Ana») sin contacto.
 - El escaneo pasa a «completado» cuando todos los negocios están comprobados.
 - Pendiente: el «Confirmada manualmente» de Bar CULIBLANCO viene de una confirmación guardada en la base de datos del PC; revisar. Idea: redes sociales (Instagram/Facebook) como presencia.
+- Escaneo 2 de Montornès salió «completado» con 0 negocios (Overpass devolvía vacío/errores). Corregido: respuesta vacía o con aviso = fallo del servidor, se pregunta al siguiente; 3 rondas con pausa; si nada, «fallido» con motivo.
+- Bar CULIBLANCO: la confirmación manual se hizo desde la app el 2026-12-04 12:44Z (no es fallo del código).

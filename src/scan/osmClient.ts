@@ -104,8 +104,9 @@ export function createOsmClient(o: OsmClientOptions) {
     },
 
     /** Ejecuta una consulta Overpass probando los servidores en orden. */
-    async overpass(query: string): Promise<{ elements: OverpassElement[]; remark?: string } | { error: string }> {
+    async overpass(query: string, opts: { nonEmpty?: boolean } = {}): Promise<{ elements: OverpassElement[]; remark?: string } | { error: string }> {
       const failures: string[] = [];
+      let emptyAnswers = 0;
       for (const endpoint of o.overpassEndpoints) {
         const host = hostOf(endpoint);
         try {
@@ -122,12 +123,15 @@ export function createOsmClient(o: OsmClientOptions) {
           let data: { elements?: OverpassElement[]; remark?: string };
           try { data = JSON.parse(text); } catch { failures.push(`${host}: error del servidor`); continue; }
           const elements = Array.isArray(data.elements) ? data.elements : [];
-          if (data.remark && /runtime error|out of memory/i.test(data.remark) && elements.length === 0) { failures.push(`${host}: error del servidor`); continue; }
+          if (elements.length === 0 && data.remark) { failures.push(`${host}: ${/timed? ?out/i.test(data.remark) ? "tiempo agotado" : "error del servidor"}`); continue; }
+          // Una respuesta vacía puede ser un servidor desfasado o saturado: se pregunta al siguiente.
+          if (elements.length === 0 && opts.nonEmpty) { emptyAnswers++; failures.push(`${host}: respuesta vacía`); continue; }
           return { elements, remark: data.remark };
         } catch {
           failures.push(`${host}: sin conexión`);
         }
       }
+      if (opts.nonEmpty && emptyAnswers === o.overpassEndpoints.length) return { elements: [] };
       return { error: `OpenStreetMap no disponible ahora (${failures.join("; ")}). Vuelve a intentarlo en unos minutos.` };
     },
   };

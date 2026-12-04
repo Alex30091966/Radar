@@ -104,4 +104,25 @@ describe("escaneo de un municipio (cliente OSM simulado)", () => {
     expect(exclusionReason({ amenity: "bar", name: "Bar Parada" })).toBeNull();
     expect(exclusionReason({ amenity: "pharmacy", name: "Farmacia Yáñez" })).toBeNull();
   });
+
+  it("si un servidor de OpenStreetMap responde vacío pregunta al siguiente, y si todos fallan el escaneo queda «fallido»", async () => {
+    const db = openDb(":memory:");
+    const nominatim = () => new Response(JSON.stringify([{ osm_type: "relation", osm_id: 344964, class: "boundary", type: "administrative", lat: "41.54", lon: "2.26", name: "Montornès del Vallès", display_name: "Montornès del Vallès" }]), { status: 200 });
+    const okFetch = (async (url: string) => url.includes("nominatim") ? nominatim()
+      : url.includes("uno") ? new Response(JSON.stringify({ elements: [], remark: "runtime error: Query timed out" }), { status: 200 })
+      : new Response(JSON.stringify({ elements: [{ type: "node", id: 9, lat: 41.54, lon: 2.26, tags: { amenity: "bar", name: "Bar Parada" } }] }), { status: 200 })) as unknown as typeof fetch;
+    const mk = (f: typeof fetch) => createOsmClient({ overpassEndpoints: ["https://uno.example/api", "https://dos.example/api"], nominatimSearchUrl: "https://nominatim.example/search", userAgent: "t", fetchImpl: f });
+    const run = async (f: typeof fetch, q: string) => {
+      const scanId = Number(db.prepare("INSERT INTO scans (query, status, created_at) VALUES (?, 'en_cola', ?)").run(q, nowIso()).lastInsertRowid);
+      enqueue(db, "search", `scan:${q}`, { scanId });
+      await runScanJob(db, claimNext(db, ["search"])!, mk(f), 0);
+      return scanView(db, scanId)!;
+    };
+    const v1 = await run(okFetch, "Montornès del Vallès");
+    expect(v1.total).toBe(1);
+    const failFetch = (async (url: string) => url.includes("nominatim") ? nominatim() : new Response(JSON.stringify({ elements: [] }), { status: 200 })) as unknown as typeof fetch;
+    const v2 = await run(failFetch, "Montornès");
+    expect(v2.scan.status).toBe("fallido");
+    expect(v2.scan.status_reason).toMatch(/Vuelve a intentarlo/);
+  });
 });
