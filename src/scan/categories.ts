@@ -45,18 +45,45 @@ export function categorize(t: Record<string, string>): ScanCategory {
   if (has(t, "leisure", /^(fitness_centre|sports_centre|dance)$/)) return "gimnasios";
   if (has(t, "tourism", /^(hotel|guest_house|hostel|apartment|motel)$/)) return "alojamientos";
   if (has(t, "amenity", /^pharmacy$/) || has(t, "healthcare", /^pharmacy$/)) return "farmacias";
-  if (has(t, "shop", /^(car_repair|tyres|car|motorcycle|motorcycle_repair)$/) || t.craft) return "talleres";
+  if (has(t, "shop", /^(car_repair|tyres|car|motorcycle|motorcycle_repair)$/) || has(t, "amenity", /^(car_wash|car_rental)$/) || t.craft) return "talleres";
   if (t.shop) return "tiendas";
   return "otros";
 }
 
-/** Selectores Overpass del escáner: pymes de todo tipo. */
+/** Selectores Overpass del escáner: pymes de todo tipo (las cadenas se quitan después). */
 export const SCAN_SELECTORS = [
-  `["shop"]["shop"!~"^(vacant|no|mall|department_store|kiosk|supermarket|convenience)$"]`,
+  `["shop"]["shop"!~"^(vacant|no|mall|department_store)$"]`,
   `["craft"]`,
-  `["amenity"~"^(restaurant|cafe|bar|pub|fast_food|ice_cream|dentist|clinic|doctors|veterinary|pharmacy|driving_school|language_school|music_school|training|prep_school|dancing_school)$"]`,
-  `["office"~"^(lawyer|accountant|estate_agent|architect|insurance|tax_advisor|consulting|financial|notary|employment_agency|property_management|educational_institution)$"]`,
+  `["amenity"~"^(restaurant|cafe|bar|pub|biergarten|fast_food|food_court|ice_cream|nightclub|dentist|clinic|doctors|veterinary|pharmacy|driving_school|language_school|music_school|training|prep_school|dancing_school|car_wash|car_rental|childcare|events_venue|studio)$"]`,
+  `["office"]["office"!~"^(government|ngo|association|religion|political_party|diplomatic|union|public_service|administrative|yes)$"]`,
   `["healthcare"]["healthcare"!~"^(hospital|pharmacy)$"]`,
-  `["leisure"~"^(fitness_centre|sports_centre|dance|spa)$"]`,
-  `["tourism"~"^(hotel|guest_house|hostel|apartment|motel)$"]`,
+  `["leisure"~"^(fitness_centre|sports_centre|dance|spa|escape_game|amusement_arcade|horse_riding)$"]`,
+  `["tourism"~"^(hotel|guest_house|hostel|apartment|motel|camp_site|chalet)$"]`,
 ];
+
+const PUBLIC_OPERATOR = /\b(ajuntament|ayuntamiento|generalitat|diputaci[oó]|consell comarcal|consorci|institut catal[aà] de la salut|servei catal[aà]|servicio (andaluz|madrile[nñ]o|vasco|gallego|canario|aragon[eé]s|murciano|navarro|extreme[nñ]o|cántabro|riojano|valenciano)|osakidetza|sacyl|sergas|ministerio|gobierno|municipal|p[uú]blic[oa]?)\b|^ICS$/i;
+const PUBLIC_NAME = /^(CAP|CUAP|ABS|CEIP|IES|INS|CEM|ZEM|SES|EBM|Escola (bressol )?municipal|Llar d'infants municipal|Centre (juvenil|c[ií]vic|cultural|obert|de salut|d'atenci[oó] prim[aà]ria)|Casal (d'avis|de gent gran|municipal)|Biblioteca|Poliesportiu|Pavell[oó]|Piscina municipal|Ajuntament|Ayuntamiento|Centro de salud|Consultorio( local)?|Mercat municipal)\b/i;
+
+const FIRST_NAMES = new Set(
+  "ana anna pili pilar maria mari rosa rosi carmen carme montse pepi pepa juan jose josé pepe toni laura marta nuria núria cristina sonia eva isabel lola paqui conchi merche mercè jordi josep joan pere marc david sara elena silvia sílvia raquel lucia lucía paula alba irene noelia vanesa yolanda susana manoli loli encarna nati".split(" "),
+);
+
+/**
+ * Descarta lo que no es un cliente posible: equipamientos públicos (CAP, centros municipales…) y fichas
+ * de OpenStreetMap con un nombre que no identifica al negocio («B», «Ana») y sin ningún dato de contacto.
+ * Devuelve el motivo o null si se conserva.
+ */
+export function exclusionReason(t: Record<string, string>): "publico" | "nombre" | null {
+  const name = (t.name ?? "").trim();
+  const ops = [t.operator, t["operator:type"], t.ownership, t["healthcare:funding"]].filter(Boolean).join(" ");
+  if (/^(public|government|municipal|national|state|regional|community)$/i.test(t["operator:type"] ?? "") || /^(public|municipal|national|state)$/i.test(t.ownership ?? "")) return "publico";
+  if (t.operator && PUBLIC_OPERATOR.test(t.operator)) return "publico";
+  if (PUBLIC_NAME.test(name)) return "publico";
+  if (/\b(public|nhs)\b/i.test(ops) && /^(clinic|doctors|centre)$/.test(t.amenity ?? t.healthcare ?? "")) return "publico";
+  const contact = ["phone", "contact:phone", "website", "contact:website", "email", "contact:email", "contact:instagram", "contact:facebook"].some((k) => t[k]);
+  const letters = name.replace(/[^\p{L}]/gu, "");
+  if (letters.length < 3) return "nombre";
+  const single = !/\s/.test(name);
+  if (!contact && single && (letters.length <= 4 || FIRST_NAMES.has(name.toLowerCase()))) return "nombre";
+  return null;
+}

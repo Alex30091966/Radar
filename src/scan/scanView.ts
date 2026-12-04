@@ -66,6 +66,15 @@ export function scanView(db: DB, id: number) {
     needing: needing.filter((b) => b.category === c.id).length,
   })).filter((c) => c.total > 0);
 
+  // Si ya están comprobados todos, el escaneo está terminado aunque quede algún trabajo antiguo colgado.
+  if (scan.status === "en_curso" && businesses.length > 0 && checked === businesses.length) {
+    const active = db.prepare("SELECT 1 FROM jobs WHERE kind = 'search' AND json_extract(payload, '$.scanId') = ? AND status IN ('en_cola','en_curso')").get(id);
+    if (!active) {
+      db.prepare("UPDATE scans SET status = 'completado', finished_at = ? WHERE id = ? AND status = 'en_curso'").run(new Date().toISOString(), id);
+      scan.status = "completado";
+    }
+  }
+
   const tracked = (db.prepare("SELECT COUNT(*) AS n FROM businesses WHERE source_id = 'osm'").get() as { n: number }).n;
   return {
     scan: { ...scan, bbox: scan.bbox ? (JSON.parse(scan.bbox) as number[]) : null },

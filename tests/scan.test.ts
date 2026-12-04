@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll } from "vitest";
 import { categorize } from "@/scan/categories";
 import { buildScanQuery, createOsmClient } from "@/scan/osmClient";
 import { detectPresence } from "@/scan/presence";
+import { exclusionReason } from "@/scan/categories";
 import { diagnose } from "@/scan/diagnosis";
 import { openDb, setDbForTests, nowIso } from "@/server/db";
 import { resetConfigForTests } from "@/server/config";
@@ -91,5 +92,16 @@ describe("escaneo de un municipio (cliente OSM simulado)", () => {
     const pending = db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE kind = 'resolve' AND status = 'en_cola'").get() as { n: number };
     expect(pending.n).toBe(2);
     expect(v.businesses.every((b) => !b.checked)).toBe(true);
+  });
+
+  it("excluye equipamientos públicos y nombres que no identifican un negocio", () => {
+    expect(exclusionReason({ amenity: "clinic", name: "CAP Montornès" })).toBe("publico");
+    expect(exclusionReason({ leisure: "sports_centre", name: "Gimnàs Municipal", operator: "Ajuntament de Montornès del Vallès" })).toBe("publico");
+    expect(exclusionReason({ office: "educational_institution", name: "Centre Juvenil Satèl·lit" })).toBe("publico");
+    expect(exclusionReason({ shop: "clothes", name: "B" })).toBe("nombre");
+    expect(exclusionReason({ shop: "hairdresser", name: "Pili" })).toBe("nombre");
+    expect(exclusionReason({ shop: "hairdresser", name: "Pili", phone: "+34 935 000 000" })).toBeNull();
+    expect(exclusionReason({ amenity: "bar", name: "Bar Parada" })).toBeNull();
+    expect(exclusionReason({ amenity: "pharmacy", name: "Farmacia Yáñez" })).toBeNull();
   });
 });

@@ -4,7 +4,7 @@ import { getConfig } from "@/server/config";
 import { ensureSource, getResolution, upsertBusiness } from "@/server/repo";
 import { enqueue, isCancelRequested, JobCancelled, setProgress, type JobRow } from "@/jobs/queue";
 import { isChain, mapOsmElement, OSM_ATTRIBUTION } from "@/providers/osm";
-import { categorize, SCAN_SELECTORS } from "./categories";
+import { categorize, exclusionReason, SCAN_SELECTORS } from "./categories";
 import { buildScanQuery, createOsmClient, type Place } from "./osmClient";
 
 export interface ScanRow {
@@ -20,7 +20,7 @@ function setScan(db: DB, id: number, status: string, reason: string | null, fini
   db.prepare("UPDATE scans SET status = ?, status_reason = ?, finished_at = CASE WHEN ? THEN ? ELSE finished_at END WHERE id = ?").run(status, reason, finished ? 1 : 0, nowIso(), id);
 }
 
-const KEEP_TAGS = ["shop", "amenity", "office", "craft", "healthcare", "leisure", "tourism", "opening_hours", "contact:whatsapp", "cuisine"];
+const KEEP_TAGS = ["shop", "amenity", "office", "craft", "healthcare", "leisure", "tourism", "opening_hours", "contact:whatsapp", "contact:instagram", "contact:facebook", "cuisine"];
 
 export function osmClientFromConfig(fetchImpl?: typeof fetch) {
   const c = getConfig();
@@ -54,12 +54,17 @@ export async function runScanJob(db: DB, job: JobRow, client = osmClientFromConf
   ensureSource(db, { id: "osm", kind: "provider", label: "OpenStreetMap", persist: true, export: true, note: `${OSM_ATTRIBUTION}. Licencia ODbL.` });
   const seen = new Set<string>();
   let chains = 0;
+  let publicPlaces = 0;
+  let badNames = 0;
   let added = 0;
   const cutoff = new Date(Date.now() - c.WEB_RECHECK_DAYS * 86_400_000).toISOString();
   for (const el of data.elements) {
     if (isCancelRequested(db, job.id)) throw new JobCancelled();
     const tags = el.tags ?? {};
     if (isChain(tags)) { chains++; continue; }
+    const excl = exclusionReason(tags);
+    if (excl === "publico") { publicPlaces++; continue; }
+    if (excl === "nombre") { badNames++; continue; }
     const b = mapOsmElement({ type: el.type, id: el.id, tags });
     if (!b) continue;
     const key = `${b.name.toLowerCase()}|${(b.address ?? "").toLowerCase()}`;
@@ -83,6 +88,8 @@ export async function runScanJob(db: DB, job: JobRow, client = osmClientFromConf
   }
   const reasons: string[] = [];
   if (chains) reasons.push(`${chains} cadena(s) o franquicia(s) excluida(s)`);
+  if (publicPlaces) reasons.push(`${publicPlaces} equipamiento(s) público(s) excluido(s)`);
+  if (badNames) reasons.push(`${badNames} ficha(s) sin nombre de negocio reconocible ni contacto excluida(s)`);
   if (added >= c.SCAN_MAX_BUSINESSES) reasons.push(`Se muestran los primeros ${c.SCAN_MAX_BUSINESSES} negocios (SCAN_MAX_BUSINESSES)`);
   if (data.remark && /timed out/i.test(data.remark)) reasons.push("OpenStreetMap cortó la consulta: puede haber más negocios");
   setScan(db, scanId, added === 0 ? "completado" : "en_curso", reasons.join(" · ") || null, added === 0);

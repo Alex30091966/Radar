@@ -53,4 +53,20 @@ describe("comprobación gratuita de webs (OSM + dominios)", () => {
     const r = await resolveBusinessWeb(deps({ "https://farmaciapadros.example/": "<title>Inicio</title>" }), id);
     expect(r.status).toBe("encontrada");
   });
+
+  it("si el dominio solo funciona con www (CEM Les Vernedes), la encuentra en www", async () => {
+    const { id } = upsertBusiness(db, "osm", { ...base, sourceRef: "n5", name: "CEM Les Vernedes", website: null });
+    const r = await resolveBusinessWeb(deps({ "https://www.cemlesvernedes.cat/": "<title>CEM Les Vernedes</title><p>Montornès del Vallès</p>" }), id);
+    expect(r.status).toBe("encontrada");
+    expect(r.officialUrl).toBe("https://www.cemlesvernedes.cat/");
+  });
+
+  it("si el dominio existe pero bloquea la lectura (403), no dice «No tiene web»", async () => {
+    const { id } = upsertBusiness(db, "osm", { ...base, sourceRef: "n6", name: "Taller Mogent", website: null });
+    const r = await resolveBusinessWeb({
+      db, webSearch: createDomainGuessSearch(),
+      fetcher: async (u: string) => (u === "https://tallermogent.cat/" ? { ok: false, status: 403, finalUrl: u, body: "", redirects: [] } : fail(u)),
+    }, id);
+    expect(r.status).toBe("sin_verificar");
+  });
 });

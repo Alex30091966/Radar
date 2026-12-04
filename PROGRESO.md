@@ -49,3 +49,10 @@ Revisión de alex. Si da clave de Google Places y acepta términos: implementar
 - Código: src/scan/*, migración 003, /api/scans, /escaner/[id], ui/ScanForm y ui/ScanResults.
   La búsqueda por CP pasó a /codigo-postal. 70 pruebas pasan, build OK.
 - Siguiente paso: probar en el PC de alex con «Montornès del Vallès» y ajustar según lo que vea.
+
+## 2026-12-04 (noche, 2): correcciones tras la prueba en Montornès (escaneo 1: 24 negocios)
+- Dominios probables: si el dominio sin www falla, se prueba con www. y por http; si existe pero bloquea (403), queda «Posible web (revisar)» y no «No tiene web».
+- Más tipos de negocio en la consulta (súper y tiendas de barrio, oficinas de empresa, lavaderos, etc.).
+- Fuera equipamientos públicos (CAP, CEM, centros juveniles, operador Ajuntament/ICS…) y fichas con nombre basura («B», «Ana») sin contacto.
+- El escaneo pasa a «completado» cuando todos los negocios están comprobados.
+- Pendiente: el «Confirmada manualmente» de Bar CULIBLANCO viene de una confirmación guardada en la base de datos del PC; revisar. Idea: redes sociales (Instagram/Facebook) como presencia.

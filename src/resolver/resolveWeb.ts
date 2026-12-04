@@ -19,6 +19,13 @@ import type { WebStatus } from "@/domain/labels";
 
 export type Fetcher = (url: string) => Promise<GateFetchResult>;
 
+/** Variantes de un dominio adivinado: con «www.» y por http. */
+export function guessedVariants(url: string): string[] {
+  const u = new URL(url);
+  const host = u.hostname.startsWith("www.") ? u.hostname.slice(4) : u.hostname;
+  return [`https://www.${host}/`, `http://${host}/`, `http://www.${host}/`].filter((v) => v !== url);
+}
+
 export interface ResolveDeps {
   db: DB;
   webSearch: WebSearchProvider | null;
@@ -184,13 +191,24 @@ export async function resolveBusinessWeb(deps: ResolveDeps, businessId: number):
     }
     let res = await deps.fetcher(url);
     if (!res.ok && !res.blocked && (res.status === null || res.status >= 500)) res = await deps.fetcher(url); // un único reintento
+    // Dominio adivinado: muchas webs solo funcionan con «www.» (el certificado del dominio sin www falla) o solo por http.
+    if (!res.ok && guessed(origin) && res.status === null) {
+      for (const alt of guessedVariants(url)) {
+        const r2 = await deps.fetcher(alt);
+        consulted.push({ fuente: `Visita a ${alt}`, resultado: r2.ok ? `HTTP ${r2.status}` : `${r2.error ?? `HTTP ${r2.status}`}`, fecha: now() });
+        if (r2.ok || r2.status !== null) { res = r2; break; }
+      }
+    }
     consulted.push({ fuente: `Visita a ${url}`, resultado: res.ok ? `HTTP ${res.status}` : `${res.error ?? `HTTP ${res.status}`}`, fecha: now() });
     if (!res.ok) {
       const err = res.error ?? `HTTP ${res.status}`;
       if (guessed(origin)) {
+        // El dominio existe y responde, pero no deja leer la página (p. ej. 403 a visitantes automáticos): no se puede afirmar que no tenga web.
+        const answers = res.status !== null && res.status !== 404 && res.status !== 410 && res.status < 500;
+        if (answers) anyDoubtful = true;
         saveCandidate(db, {
-          business_id: b.id, url, origin, url_kind: "web", signals: [], score: 0, decision: "descartado",
-          decision_reason: "El dominio no existe o no responde", decided_by: "automatico",
+          business_id: b.id, url: res.finalUrl || url, origin, url_kind: "web", signals: [], score: 0, decision: answers ? "dudoso" : "descartado",
+          decision_reason: answers ? `La web existe pero no se pudo leer (${err}): revísala a mano` : "El dominio no existe o no responde", decided_by: "automatico",
         });
         continue;
       }
@@ -246,7 +264,7 @@ export async function resolveBusinessWeb(deps: ResolveDeps, businessId: number):
               : "No coinciden teléfono, dirección ni nombre: probablemente es otro negocio",
       decided_by: manualAccepted ? "manual" : "automatico",
     });
-    if (decision === "aceptado" && !accepted) accepted = { url, locationUrl, html: res.body };
+    if (decision === "aceptado" && !accepted) accepted = { url: guessed(origin) ? res.finalUrl : url, locationUrl, html: res.body };
     if (decision === "dudoso") anyDoubtful = true;
   }
 
