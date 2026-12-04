@@ -21,7 +21,7 @@ function setScan(db: DB, id: number, status: string, reason: string | null, fini
 }
 
 /** Fecha del último cambio en la comprobación de webs: lo comprobado antes se vuelve a comprobar. */
-export const WEB_CHECKER_UPDATED_AT = "2026-12-04T19:00:00.000Z";
+export const WEB_CHECKER_UPDATED_AT = "2026-12-04T20:00:00.000Z";
 
 const fold = (v: string) => v.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 

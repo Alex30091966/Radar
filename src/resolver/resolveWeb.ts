@@ -299,7 +299,7 @@ export async function resolveBusinessWeb(deps: ResolveDeps, businessId: number):
     result = {
       status: "sin_web", officialUrl: null, locationUrl: null,
       reason: deps.webSearch?.id === "dominios"
-        ? `No tiene web: la ficha de ${b.source_label} no indica ninguna y no existe web con su nombre en ${tried.length} dominios probados (${tried.slice(0, 6).join(", ")}${tried.length > 6 ? "…" : ""})`
+        ? `No tiene web: la ficha de ${b.source_label} no indica ninguna y no existe web con su nombre en ${tried.length} dominios probados, con y sin «www.» (${tried.slice(0, 6).join(", ")}${tried.length > 6 ? "…" : ""})`
         : "La búsqueda prevista terminó sin un candidato atribuible",
     };
   }

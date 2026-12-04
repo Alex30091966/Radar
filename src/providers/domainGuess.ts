@@ -41,7 +41,8 @@ export function guessDomains(name: string, postalCode: string | null): string[] 
   // Primero las formas sin guiones (las más habituales), después con guiones.
   for (const v of variants) { const j = v.join(""); if (j.length >= 4 && j.length <= 40) bases.add(j); }
   for (const v of variants) { const h = v.join("-"); if (v.length > 1 && h.length <= 40) bases.add(h); }
-  const catalan = postalCode ? ["08", "17", "25", "43"].includes(postalCode.slice(0, 2)) : false;
+  // Sin CP no se sabe la comunidad: se prueba también .cat.
+  const catalan = postalCode ? ["08", "17", "25", "43"].includes(postalCode.slice(0, 2)) : true;
   const tlds = catalan ? ["es", "com", "cat"] : ["es", "com"];
   const out: string[] = [];
   for (const b of [...bases].slice(0, 4)) for (const t of tlds) out.push(`${b}.${t}`);
