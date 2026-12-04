@@ -3,7 +3,10 @@ import path from "node:path";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { NextRequest } from "next/server";
 import { resetConfigForTests } from "@/server/config";
-import { openDb, setDbForTests } from "@/server/db";
+import { openDb, setDbForTests, getDb } from "@/server/db";
+import { POST as postBatch } from "@/app/api/batches/route";
+import { listBatchSearches } from "@/server/repo";
+import { parsePostalCodeList } from "@/domain/postalCode";
 import { createSessionToken, SESSION_COOKIE } from "@/server/auth";
 import { POST as postSearch } from "@/app/api/searches/route";
 import { GET as getEvidence } from "@/app/api/evidence/[id]/route";
@@ -33,6 +36,22 @@ beforeEach(() => {
   setDbForTests(openDb(":memory:"));
 });
 afterAll(() => setDbForTests(null));
+
+describe("lotes de códigos postales", () => {
+  it("separa válidos, inválidos y duplicados", () => {
+    expect(parsePostalCodeList("08170, 08160\n08170;99999 abc")).toEqual({ valid: ["08170", "08160"], invalid: ["99999", "abc"] });
+  });
+  it("crea una búsqueda por CP válido, protegido por mismo origen", async () => {
+    const b = { postalCodes: "28012\n46001\n28012\n1234", sector: body.sector, source: body.source };
+    expect((await postBatch(req("http://127.0.0.1:3000/api/batches", { method: "POST", body: b }), ctx())).status).toBe(403);
+    const r = await postBatch(req("http://127.0.0.1:3000/api/batches", { method: "POST", headers: { origin: "http://127.0.0.1:3000" }, body: b }), ctx());
+    expect(r.status).toBe(201);
+    const j = (await r.json()) as { batchId: number; accepted: number; invalid: string[] };
+    expect(j.accepted).toBe(2);
+    expect(j.invalid).toEqual(["1234"]);
+    expect(listBatchSearches(getDb(), j.batchId).map((x) => x.postal_code)).toEqual(["28012", "46001"]);
+  });
+});
 
 describe("acceso en modo local", () => {
   it("acepta peticiones locales del mismo origen", async () => {

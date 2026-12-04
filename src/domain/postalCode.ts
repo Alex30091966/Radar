@@ -22,3 +22,16 @@ export function checkPostalCode(input: unknown): PostalCodeCheck {
   }
   return { ok: true, value: raw, province: raw.slice(0, 2) };
 }
+
+/** Separa una lista pegada (comas, espacios, saltos de línea, punto y coma) en CP válidos únicos e inválidos. */
+export function parsePostalCodeList(text: string): { valid: string[]; invalid: string[] } {
+  const valid = new Set<string>();
+  const invalid = new Set<string>();
+  for (const raw of text.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean)) {
+    const cp = checkPostalCode(raw);
+    if (cp.ok) valid.add(cp.value);
+    else invalid.add(raw.slice(0, 20));
+  }
+  return { valid: [...valid], invalid: [...invalid] };
+}
+

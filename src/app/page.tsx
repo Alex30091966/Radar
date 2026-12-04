@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { getDb } from "@/server/db";
 import { getConfig } from "@/server/config";
-import { listRecentSearches } from "@/server/repo";
+import { apiUsageThisMonth, listRecentBatches, listRecentSearches } from "@/server/repo";
 import { listProviders } from "@/providers/registry";
 import { visitPolicy } from "@/jobs/visitPolicy";
 import { SearchForm } from "@/ui/SearchForm";
@@ -14,6 +14,8 @@ export default function Home() {
   const c = getConfig();
   const providers = listProviders();
   const searches = listRecentSearches(getDb(), 10);
+  const batches = listRecentBatches(getDb(), 5);
+  const googleUsed = apiUsageThisMonth(getDb(), "google");
   const vp = visitPolicy();
   return (
     <>
@@ -24,10 +26,20 @@ export default function Home() {
           <strong>Modo {c.APP_MODE === "demo" ? "Demo" : "Datos reales"}.</strong>{" "}
           {c.APP_MODE === "demo"
             ? "Los negocios y webs son ficticios (dominios *.radar.test servidos localmente). No se contacta con negocios reales."
-            : "Fuentes activas: importaciones CSV autorizadas."}{" "}
+            : `Consultas a Google este mes: ${googleUsed}${c.GOOGLE_MONTHLY_REQUEST_CAP ? ` de ${c.GOOGLE_MONTHLY_REQUEST_CAP} (tope gratuito; al llegar, la app deja de consultar)` : " (sin tope)"}.`}{" "}
           Visitas a webs: {vp.enabled ? vp.label : `desactivadas — ${vp.reason}`}. Límite de resultados por búsqueda: {c.searchLimit}.
         </div>
       </section>
+      {batches.length > 0 && (
+        <section className="panel">
+          <h2>Lotes recientes</h2>
+          <ul>
+            {batches.map((b) => (
+              <li key={b.id}><Link href={`/lotes/${b.id}`}>{b.total} códigos postales · {sectorLabel(b.sector)} · {fmtDateServer(b.created_at)}</Link></li>
+            ))}
+          </ul>
+        </section>
+      )}
       <section className="panel">
         <h2>Búsquedas recientes</h2>
         {searches.length === 0 ? (

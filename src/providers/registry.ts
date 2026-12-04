@@ -1,4 +1,5 @@
 import type { DB } from "@/server/db";
+import { addApiUsage, apiUsageThisMonth } from "@/server/repo";
 import { getConfig } from "@/server/config";
 import { demoProvider, createDemoWebSearch } from "./demo";
 import { createCsvProvider } from "./csvSource";
@@ -27,7 +28,11 @@ export function listProviders(): ProviderInfo[] {
 export function getProvider(db: DB, id: string): BusinessProvider | null {
   const c = getConfig();
   if (id === "demo" && c.APP_MODE === "demo") return demoProvider;
-  if (id === "google" && c.APP_MODE === "real" && c.GOOGLE_PLACES_API_KEY) return createGooglePlacesProvider({ apiKey: c.GOOGLE_PLACES_API_KEY });
+  if (id === "google" && c.APP_MODE === "real" && c.GOOGLE_PLACES_API_KEY) return createGooglePlacesProvider({
+      apiKey: c.GOOGLE_PLACES_API_KEY,
+      remainingRequests: () => (c.GOOGLE_MONTHLY_REQUEST_CAP === 0 ? Infinity : c.GOOGLE_MONTHLY_REQUEST_CAP - apiUsageThisMonth(db, "google")),
+      onRequest: () => addApiUsage(db, "google"),
+    });
   if (id === "osm" && c.APP_MODE === "real" && c.OSM_ENABLED) return createOsmProvider({ endpoints: c.OSM_OVERPASS_URL, nominatimUrl: c.NOMINATIM_URL, userAgent: c.OSM_USER_AGENT });
   if (id === "csv") return createCsvProvider(db);
   return null;

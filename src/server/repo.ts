@@ -338,12 +338,12 @@ export function decideCandidateManually(db: DB, businessId: number, url: string,
 
 /* ------------------------------------------------------------- búsquedas */
 
-export function createSearch(db: DB, s: { postalCode: string; sector: string; sourceId: string; mode: "demo" | "real"; limit: number }) {
+export function createSearch(db: DB, s: { postalCode: string; sector: string; sourceId: string; mode: "demo" | "real"; limit: number; batchId?: number | null }) {
   const info = db
     .prepare(
-      "INSERT INTO searches (country, postal_code, sector, source_id, mode, result_limit, status, created_at) VALUES ('ES', ?, ?, ?, ?, ?, 'en_cola', ?)",
+      "INSERT INTO searches (country, postal_code, sector, source_id, mode, result_limit, status, created_at, batch_id) VALUES ('ES', ?, ?, ?, ?, ?, 'en_cola', ?, ?)",
     )
-    .run(s.postalCode, s.sector, s.sourceId, s.mode, s.limit, nowIso());
+    .run(s.postalCode, s.sector, s.sourceId, s.mode, s.limit, nowIso(), s.batchId ?? null);
   return Number(info.lastInsertRowid);
 }
 
@@ -454,4 +454,50 @@ export function reviewFinding(db: DB, businessId: number, fingerprint: string, d
     `INSERT INTO finding_reviews (business_id, fingerprint, decision, note, updated_at) VALUES (?, ?, ?, ?, ?)
      ON CONFLICT(business_id, fingerprint) DO UPDATE SET decision = excluded.decision, note = excluded.note, updated_at = excluded.updated_at`,
   ).run(businessId, fingerprint, decision, note, nowIso());
+}
+
+/* ------------------------------------------------------ consumo y lotes */
+
+const month = () => nowIso().slice(0, 7);
+
+export function addApiUsage(db: DB, sourceId: string, n = 1) {
+  db.prepare(
+    "INSERT INTO api_usage (month, source_id, requests) VALUES (?, ?, ?) ON CONFLICT(month, source_id) DO UPDATE SET requests = requests + excluded.requests",
+  ).run(month(), sourceId, n);
+}
+
+export function apiUsageThisMonth(db: DB, sourceId: string): number {
+  const r = db.prepare("SELECT requests FROM api_usage WHERE month = ? AND source_id = ?").get(month(), sourceId) as { requests: number } | undefined;
+  return r?.requests ?? 0;
+}
+
+export interface BatchRow { id: number; sector: string; source_id: string; total: number; invalid_codes: string; created_at: string }
+
+export function createBatch(db: DB, b: { sector: string; sourceId: string; total: number; invalid: string[] }): number {
+  return Number(
+    db.prepare("INSERT INTO search_batches (sector, source_id, total, invalid_codes, created_at) VALUES (?, ?, ?, ?, ?)")
+      .run(b.sector, b.sourceId, b.total, JSON.stringify(b.invalid), nowIso()).lastInsertRowid,
+  );
+}
+
+export function getBatch(db: DB, id: number): BatchRow | undefined {
+  return db.prepare("SELECT * FROM search_batches WHERE id = ?").get(id) as BatchRow | undefined;
+}
+
+export function listBatchSearches(db: DB, batchId: number) {
+  return db
+    .prepare(
+      `SELECT s.id, s.postal_code, s.status, s.status_reason,
+         (SELECT COUNT(*) FROM search_results r WHERE r.search_id = s.id) AS found,
+         (SELECT COUNT(*) FROM search_results r JOIN web_resolutions w ON w.business_id = r.business_id
+            WHERE r.search_id = s.id AND w.status = 'encontrada') AS with_web,
+         (SELECT COUNT(*) FROM search_results r JOIN web_resolutions w ON w.business_id = r.business_id
+            WHERE r.search_id = s.id AND w.status = 'sin_web') AS without_web
+       FROM searches s WHERE s.batch_id = ? ORDER BY s.postal_code`,
+    )
+    .all(batchId) as { id: number; postal_code: string; status: string; status_reason: string | null; found: number; with_web: number; without_web: number }[];
+}
+
+export function listRecentBatches(db: DB, limit = 5): BatchRow[] {
+  return db.prepare("SELECT * FROM search_batches ORDER BY id DESC LIMIT ?").all(limit) as BatchRow[];
 }

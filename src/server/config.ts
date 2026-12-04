@@ -43,6 +43,10 @@ const schema = z.object({
     .pipe(z.array(z.string().url().refine((u) => u.startsWith("https://"), "Solo https")).min(1)),
   // Google Places API (New). Secreto: solo en .env, nunca en Git.
   GOOGLE_PLACES_API_KEY: z.string().optional(),
+  // Tope de peticiones a Google Places al mes. 1000 = cuota gratuita de «Text Search Enterprise»: no se paga nada. 0 = sin tope.
+  GOOGLE_MONTHLY_REQUEST_CAP: z.coerce.number().int().min(0).default(1000),
+  // Máximo de códigos postales por lote.
+  BATCH_MAX_POSTAL_CODES: z.coerce.number().int().min(1).max(20000).default(2000),
   NOMINATIM_URL: z.string().url().refine((u) => u.startsWith("https://"), "Solo https").default("https://nominatim.openstreetmap.org/search"),
   OSM_USER_AGENT: z.string().min(3).default("Radar/0.1 (herramienta privada de revision de webs)"),
   // Proveedor de demostración: simula caída del buscador web.

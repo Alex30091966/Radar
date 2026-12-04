@@ -1,6 +1,7 @@
 import type { DB } from "./db";
 import { getConfig } from "./config";
 import {
+  createBatch,
   createSearch,
   getBusiness,
   getResolution,
@@ -17,13 +18,13 @@ import { visitPolicy } from "@/jobs/visitPolicy";
 import { getProvider } from "@/providers/registry";
 
 /** Crea una búsqueda. Doble clic o recarga devuelven la búsqueda en curso. */
-export function startSearch(db: DB, q: { postalCode: string; sector: string; source: string }) {
+export function startSearch(db: DB, q: { postalCode: string; sector: string; source: string; batchId?: number }) {
   const c = getConfig();
   if (!getProvider(db, q.source)) return { error: "La fuente seleccionada no está disponible en este modo." as const };
   const key = `search:${q.source}:${q.postalCode}:${q.sector}`;
   const active = activeJobFor(db, key);
   if (active) return { searchId: (JSON.parse(active.payload) as { searchId: number }).searchId, reused: true };
-  const searchId = createSearch(db, { postalCode: q.postalCode, sector: q.sector, sourceId: q.source, mode: c.APP_MODE, limit: c.searchLimit });
+  const searchId = createSearch(db, { postalCode: q.postalCode, sector: q.sector, sourceId: q.source, mode: c.APP_MODE, limit: c.searchLimit, batchId: q.batchId });
   const { job, created } = enqueue(db, "search", key, { searchId });
   if (!created) {
     // Otra petición simultánea ganó: se descarta la búsqueda recién creada.
@@ -32,6 +33,17 @@ export function startSearch(db: DB, q: { postalCode: string; sector: string; sou
   }
   db.prepare("UPDATE searches SET job_id = ? WHERE id = ?").run(job.id, searchId);
   return { searchId, reused: false };
+}
+
+/** Lote: muchos códigos postales de una vez. Cada CP es una búsqueda normal en la cola. */
+export function startBatch(db: DB, q: { postalCodes: string[]; invalid: string[]; sector: string; source: string }) {
+  if (!getProvider(db, q.source)) return { error: "La fuente seleccionada no está disponible en este modo." as const };
+  const batchId = createBatch(db, { sector: q.sector, sourceId: q.source, total: q.postalCodes.length, invalid: q.invalid });
+  for (const cp of q.postalCodes) {
+    const r = startSearch(db, { postalCode: cp, sector: q.sector, source: q.source, batchId });
+    if ("searchId" in r && r.reused) db.prepare("UPDATE searches SET batch_id = COALESCE(batch_id, ?) WHERE id = ?").run(batchId, r.searchId);
+  }
+  return { batchId };
 }
 
 type Finding = FindingRow & { review_decision: string | null; review_note: string | null };

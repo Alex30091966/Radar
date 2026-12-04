@@ -53,3 +53,36 @@ describe("fuente Google Places", () => {
     expect(r.kind === "no_disponible" && r.reason).toMatch(/clave/);
   });
 });
+
+import { openDb } from "@/server/db";
+import { ensureSource, upsertBusiness } from "@/server/repo";
+import { resolveBusinessWeb } from "@/resolver/resolveWeb";
+
+describe("web según la ficha de Google (sin visitas)", () => {
+  const db = openDb(":memory:");
+  ensureSource(db, { id: "google", kind: "provider", label: "Google Places", persist: true, export: false });
+  const base = { name: "", sector: "otros" as const, address: "Carrer Major 1", locality: "Montornès", postalCode: "08170", phone: null, email: null, profileUrl: null, businessStatus: "operativo" as const, brandKey: null, fictitious: false };
+  const deps = { db, webSearch: null, fetcher: null, fetchDisabledReason: "visitas deshabilitadas" };
+
+  it("con web en la ficha: encontrada, declarada por Google", async () => {
+    const { id } = upsertBusiness(db, "google", { ...base, sourceRef: "g1", name: "Con Web", website: "https://conweb.example/" });
+    const r = await resolveBusinessWeb(deps, id);
+    expect(r.status).toBe("encontrada");
+    expect(r.officialUrl).toBe("https://conweb.example/");
+    expect(r.reason).toMatch(/ficha de Google/);
+  });
+
+  it("sin web en la ficha: «no tiene web»", async () => {
+    const { id } = upsertBusiness(db, "google", { ...base, sourceRef: "g2", name: "Sin Web", website: null });
+    const r = await resolveBusinessWeb(deps, id);
+    expect(r.status).toBe("sin_web");
+    expect(r.reason).toMatch(/No tiene web/);
+  });
+
+  it("solo red social: «no tiene web»", async () => {
+    const { id } = upsertBusiness(db, "google", { ...base, sourceRef: "g3", name: "Solo Insta", website: "https://www.instagram.com/soloinsta/" });
+    const r = await resolveBusinessWeb(deps, id);
+    expect(r.status).toBe("sin_web");
+    expect(r.reason).toMatch(/red social/);
+  });
+});

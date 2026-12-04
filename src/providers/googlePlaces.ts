@@ -108,6 +108,10 @@ export interface GoogleOptions {
   fetchImpl?: typeof fetch;
   /** Páginas máximas por consulta (cada una son hasta 20 resultados y una petición facturable). */
   maxPagesPerQuery?: number;
+  /** Peticiones que quedan este mes según el tope configurado (Infinity = sin tope). */
+  remainingRequests?: () => number;
+  /** Se llama tras cada petición enviada (para el contador de consumo). */
+  onRequest?: () => void;
 }
 
 export function createGooglePlacesProvider(opts: GoogleOptions): BusinessProvider {
@@ -134,6 +138,10 @@ export function createGooglePlacesProvider(opts: GoogleOptions): BusinessProvide
       for (const term of queries) {
         let pageToken: string | undefined;
         for (let page = 0; page < (opts.maxPagesPerQuery ?? 3) && !enough(); page++) {
+          if ((opts.remainingRequests?.() ?? Infinity) <= 0) {
+            failure = "se alcanzó el tope mensual de consultas a Google (GOOGLE_MONTHLY_REQUEST_CAP)";
+            break;
+          }
           let res: Response;
           try {
             res = await doFetch(endpoint, {
@@ -148,6 +156,7 @@ export function createGooglePlacesProvider(opts: GoogleOptions): BusinessProvide
             break;
           }
           requests++;
+          opts.onRequest?.();
           if (!res.ok) {
             failure =
               res.status === 400 || res.status === 403
@@ -174,7 +183,7 @@ export function createGooglePlacesProvider(opts: GoogleOptions): BusinessProvide
           pageToken = data.nextPageToken;
           if (!pageToken) break;
         }
-        if (failure && requests <= 1) return { kind: "no_disponible", reason: failure };
+        if (failure && exact.length + near.length === 0) return { kind: "no_disponible", reason: failure };
         if (failure || enough()) break;
       }
 
@@ -183,7 +192,7 @@ export function createGooglePlacesProvider(opts: GoogleOptions): BusinessProvide
       if (near.length) reasons.push("algunos sin CP en la dirección: CP por verificar");
       if (otherCp) reasons.push(`${otherCp} de otros CP descartados`);
       if (failure) reasons.push(`búsqueda incompleta: ${failure}`);
-      return { kind: "ok", businesses, partialReason: reasons.join(" · ") };
+      return { kind: "ok", businesses, partialReason: reasons.join(" · "), requests };
     },
   };
 }

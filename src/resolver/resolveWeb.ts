@@ -144,6 +144,9 @@ export async function resolveBusinessWeb(deps: ResolveDeps, businessId: number):
     }
   }
 
+  // La ficha de Google la mantiene el propio negocio: su web cuenta como declarada aunque no se visite.
+  const trustedProfile = b.source_id === "google";
+
   // 4) Contraste de candidatos visitando la página.
   let accepted: { url: string; locationUrl: string | null; html: string } | null = null;
   let anyDoubtful = false;
@@ -155,7 +158,7 @@ export async function resolveBusinessWeb(deps: ResolveDeps, businessId: number):
 
   for (const [url, origin] of toCheck) {
     if (!deps.fetcher) {
-      if (manualAccepted) {
+      if (manualAccepted || (origin === "fuente" && trustedProfile)) {
         accepted = { url, locationUrl: null, html: "" };
       } else {
         anyDoubtful = true;
@@ -232,10 +235,19 @@ export async function resolveBusinessWeb(deps: ResolveDeps, businessId: number):
       status: "encontrada",
       officialUrl: accepted.url,
       locationUrl: accepted.locationUrl,
-      reason: manualAccepted ? "Confirmada manualmente por el usuario" : "Atribución respaldada por las señales registradas",
+      reason: manualAccepted
+        ? "Confirmada manualmente por el usuario"
+        : !deps.fetcher && trustedProfile
+          ? "Web declarada en la ficha de Google del negocio (no se ha visitado)"
+          : "Atribución respaldada por las señales registradas",
     };
   } else if (anyDoubtful) {
     result = { status: "sin_verificar", officialUrl: null, locationUrl: null, reason: "Existe al menos un candidato, pero falta evidencia de que pertenezca al negocio" };
+  } else if (trustedProfile && candidateUrls.size === 0) {
+    result = {
+      status: "sin_web", officialUrl: null, locationUrl: null,
+      reason: b.source_url ? "No tiene web: su ficha de Google solo enlaza a una red social o directorio" : "No tiene web: su ficha de Google no indica ninguna",
+    };
   } else if (incompleteReason) {
     result = { status: "incompleta", officialUrl: null, locationUrl: null, reason: incompleteReason };
   } else if (!deps.webSearch && candidateUrls.size === 0 && deps.fetcher === null) {

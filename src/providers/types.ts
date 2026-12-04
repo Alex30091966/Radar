@@ -26,7 +26,7 @@ export interface SearchQuery {
 }
 
 export type SearchOutcome =
-  | { kind: "ok"; businesses: SourceBusiness[]; partialReason?: string }
+  | { kind: "ok"; businesses: SourceBusiness[]; partialReason?: string; /** Peticiones facturables hechas. */ requests?: number }
   | { kind: "ambito_no_confirmado"; reason: string }
   | { kind: "no_disponible"; reason: string };
 
