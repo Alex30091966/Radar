@@ -99,5 +99,6 @@ export function sourceLabel(id: string): string {
   if (id === "demo") return "Demo (datos ficticios)";
   if (id === "google") return "Google Places (Datos de Google Maps)";
   if (id === "osm") return "OpenStreetMap (© colaboradores de OSM)";
+  if (id === "overture") return "Overture Maps (© Overture Maps Foundation)";
   return "Importados (CSV)";
 }

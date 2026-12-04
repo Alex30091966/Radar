@@ -43,6 +43,10 @@ const schema = z.object({
     .pipe(z.array(z.string().url().refine((u) => u.startsWith("https://"), "Solo https")).min(1)),
   // Comprobación gratuita de webs en modo real (descarga HTML por la pasarela, sin navegador).
   WEB_VERIFY_ENABLED: z.enum(["true", "false", "1", "0", ""]).optional().transform((v) => v === undefined || v === "" || v === "true" || v === "1"),
+  /** Overture Maps (places) como fuente principal del escáner (gratuita). */
+  OVERTURE_ENABLED: z.enum(["true", "false", "1", "0", ""]).optional().transform((v) => v === undefined || v === "" || v === "true" || v === "1"),
+  /** Confianza mínima de Overture (0-1) para aceptar un lugar. */
+  OVERTURE_MIN_CONFIDENCE: z.coerce.number().min(0).max(1).default(0.6),
   // Google Places API (New). Secreto: solo en .env, nunca en Git.
   GOOGLE_PLACES_API_KEY: z.string().optional(),
   // Tope de peticiones a Google Places al mes. 1000 = cuota gratuita de «Text Search Enterprise»: no se paga nada. 0 = sin tope.

@@ -31,7 +31,7 @@ export default function Home() {
           </ul>
         </section>
       )}
-      <p className="scan-foot">Datos de negocios: © colaboradores de OpenStreetMap (ODbL). «No tiene web» significa que su ficha no indica web y que no existe ninguna web con su nombre en los dominios probados.</p>
+      <p className="scan-foot">Datos de negocios: © Overture Maps Foundation (CDLA Permissive 2.0) y © colaboradores de OpenStreetMap (ODbL). «No tiene web» significa que su ficha no indica web y que no existe ninguna web con su nombre en los dominios probados.</p>
     </div>
   );
 }

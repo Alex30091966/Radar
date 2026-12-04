@@ -279,7 +279,10 @@ automatizando su interfaz.
 La portada es un escáner: escribe el nombre de un municipio (por ejemplo «Montornès del Vallès») o usa
 «Usar mi ubicación». Solo funciona en modo real (`APP_MODE=real`).
 
-1. Nominatim localiza el municipio y Overpass descarga todos los comercios y servicios de su término
+1. Se acepta un municipio de Cataluña (aunque esté sin acentos o con alguna falta) o un código postal.
+   Fuente principal: **Overture Maps** (places, datos abiertos de Meta, Microsoft, Amazon…; CDLA Permissive 2.0),
+   leída con DuckDB solo para la zona del municipio. OpenStreetMap completa lo que falte.
+   Antes, Nominatim localiza el municipio y Overpass descarga todos los comercios y servicios de su término
    municipal (OpenStreetMap, © colaboradores de OpenStreetMap, ODbL). Las cadenas se excluyen.
 2. Cada negocio se clasifica en una categoría (clínicas, dentistas, peluquerías, restaurantes, talleres…).
 3. Para cada uno se comprueba la web (la de la ficha y dominios probables con su nombre). Si no aparece

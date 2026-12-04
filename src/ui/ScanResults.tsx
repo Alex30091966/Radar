@@ -142,7 +142,7 @@ export function ScanResults({ id }: { id: number }) {
           {list.length === 0 && <p className="scan-msg">No hay negocios con ese filtro.</p>}
         </>
       )}
-      <p className="scan-foot">Mapas y datos: © colaboradores de OpenStreetMap. «No hemos encontrado» se refiere a la portada y a una página de contacto o reservas de su web.</p>
+      <p className="scan-foot">Mapas: © colaboradores de OpenStreetMap. Negocios: © Overture Maps Foundation y OpenStreetMap. «No hemos encontrado» se refiere a la portada y a una página de contacto o reservas de su web.</p>
     </div>
   );
 }

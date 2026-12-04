@@ -163,7 +163,7 @@ export async function resolveBusinessWeb(deps: ResolveDeps, businessId: number):
   // La ficha de Google la mantiene el propio negocio: su web cuenta como declarada aunque no se visite.
   const trustedProfile = b.source_id === "google";
   // Web indicada por la fuente (Google u OpenStreetMap): si la página responde, se acepta salvo indicio de otro negocio.
-  const sourceDeclares = b.source_id === "google" || b.source_id === "osm";
+  const sourceDeclares = b.source_id === "google" || b.source_id === "osm" || b.source_id === "overture";
 
   const guessed = (origin: string) => origin === "buscador" && deps.webSearch?.id === "dominios";
 
@@ -209,6 +209,14 @@ export async function resolveBusinessWeb(deps: ResolveDeps, businessId: number):
         saveCandidate(db, {
           business_id: b.id, url: res.finalUrl || url, origin, url_kind: "web", signals: [], score: 0, decision: answers ? "dudoso" : "descartado",
           decision_reason: answers ? `La web existe pero no se pudo leer (${err}): revísala a mano` : "El dominio no existe o no responde", decided_by: "automatico",
+        });
+        continue;
+      }
+      // La web que daba la fuente ya no existe (el dominio no resuelve): no cuenta como web del negocio.
+      if (!manualAccepted && origin === "fuente" && (res.blocked || (res.status === null && /tunnel|proxy|resolver el nombre|ENOTFOUND|EAI_AGAIN|no existe/i.test(err)))) {
+        saveCandidate(db, {
+          business_id: b.id, url, origin, url_kind: "web", signals: [], score: 0, decision: "descartado",
+          decision_reason: `La web que indicaba ${b.source_label} ya no existe (el dominio no responde)`, decided_by: "automatico",
         });
         continue;
       }

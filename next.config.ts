@@ -9,7 +9,7 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   // better-sqlite3 es un módulo nativo: no se empaqueta.
-  serverExternalPackages: ["better-sqlite3", "playwright", "playwright-core"],
+  serverExternalPackages: ["better-sqlite3", "playwright", "playwright-core", "@duckdb/node-api"],
   poweredByHeader: false,
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];

@@ -147,6 +147,21 @@ export function createOsmClient(o: OsmClientOptions) {
       return Array.isArray(rows) && rows.length ? pick(rows) : null;
     },
 
+    /** Caja [sur, oeste, norte, este] de una relación (límite municipal) según Nominatim. */
+    async relationBbox(relationId: number): Promise<[number, number, number, number] | null> {
+      const u = new URL(o.nominatimSearchUrl.replace(/\/search\/?$/, "/lookup"));
+      u.searchParams.set("osm_ids", `R${relationId}`);
+      u.searchParams.set("format", "jsonv2");
+      try {
+        const rows = await nominatim(u);
+        const r = Array.isArray(rows) ? rows[0] : null;
+        const bb = r?.boundingbox?.map(Number);
+        return bb && bb.length === 4 && bb.every(Number.isFinite) ? [bb[0], bb[2], bb[1], bb[3]] : null;
+      } catch {
+        return null;
+      }
+    },
+
     /** Centro de un código postal (Nominatim). */
     async postalCodeCenter(cp: string): Promise<{ lat: number; lon: number } | null> {
       const u = new URL(o.nominatimSearchUrl);
