@@ -171,6 +171,7 @@ export async function resolveBusinessWeb(deps: ResolveDeps, businessId: number):
   let accepted: { url: string; locationUrl: string | null; html: string } | null = null;
   let anyDoubtful = false;
   let inaccessible: string | null = null;
+  const deadDeclared: string[] = [];
 
   const toCheck: [string, "fuente" | "buscador" | "manual"][] = manualAccepted
     ? [[manualAccepted.url, "manual"]]
@@ -218,6 +219,7 @@ export async function resolveBusinessWeb(deps: ResolveDeps, businessId: number):
           business_id: b.id, url, origin, url_kind: "web", signals: [], score: 0, decision: "descartado",
           decision_reason: `La web que indicaba ${b.source_label} ya no existe (el dominio no responde)`, decided_by: "automatico",
         });
+        deadDeclared.push(new URL(url).host);
         continue;
       }
       if (manualAccepted || (origin === "fuente" && sourceDeclares)) {
@@ -307,7 +309,7 @@ export async function resolveBusinessWeb(deps: ResolveDeps, businessId: number):
     result = {
       status: "sin_web", officialUrl: null, locationUrl: null,
       reason: deps.webSearch?.id === "dominios"
-        ? `No tiene web: la ficha de ${b.source_label} no indica ninguna y no existe web con su nombre en ${tried.length} dominios probados, con y sin «www.» (${tried.slice(0, 6).join(", ")}${tried.length > 6 ? "…" : ""})`
+        ? `No tiene web: ${deadDeclared.length ? `la web que indicaba ${b.source_label} (${deadDeclared.join(", ")}) ya no existe` : `la ficha de ${b.source_label} no indica ninguna`} y no existe web con su nombre en ${tried.length} dominios probados, con y sin «www.» (${tried.slice(0, 6).join(", ")}${tried.length > 6 ? "…" : ""})`
         : "La búsqueda prevista terminó sin un candidato atribuible",
     };
   }

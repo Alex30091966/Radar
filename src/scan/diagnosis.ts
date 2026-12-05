@@ -1,6 +1,16 @@
 import { categoryPlural, type ScanCategory } from "./categories";
 
 /** Diagnóstico comercial de un negocio a partir de lo comprobado (sin precios, sin inventar). */
+function socialNames(list: string[] | undefined): string[] {
+  const out = new Set<string>();
+  for (const u of list ?? []) {
+    if (/instagram\.com/i.test(u)) out.add("Instagram");
+    else if (/facebook\.com|fb\.com/i.test(u)) out.add("Facebook");
+    else if (/tiktok\.com/i.test(u)) out.add("TikTok");
+  }
+  return [...out];
+}
+
 export interface DiagnosisInput {
   name: string;
   category: string;
@@ -10,6 +20,8 @@ export interface DiagnosisInput {
   webUrl: string | null;
   presence: { whatsapp: boolean; booking: boolean; chat: boolean; form: boolean; email: string | null } | null;
   hasPhone: boolean;
+  /** Redes sociales conocidas por la fuente (Instagram, Facebook…). */
+  socials?: string[];
 }
 
 export interface Diagnosis {
@@ -65,6 +77,7 @@ export function diagnose(i: DiagnosisInput): Diagnosis {
 
   if (i.webStatus === "sin_web") {
     tags.push("Sin web");
+    if (socialNames(i.socials).length) tags.push("Solo redes sociales");
     score += 3;
     offers.push({ titulo: "Web profesional", porque: `Que aparezca cuando alguien busque ${plural} en ${i.municipality}, con horarios, contacto y cómo llegar.` });
     offers.push(whatsappOffer(i.category));
@@ -72,7 +85,9 @@ export function diagnose(i: DiagnosisInput): Diagnosis {
     if (BOOKABLE.has(i.category)) { offers.push(bookingOffer(i.category)); score += 1; }
     return {
       checked: true, tags, offers, score, potential: score >= 5 ? "alto" : score >= 3 ? "medio" : "bajo",
-      quePasa: `${i.name} no tiene web propia: quien le busca en internet no encuentra dónde verle ni cómo contactar.${comp}`,
+      quePasa: socialNames(i.socials).length
+        ? `${i.name} no tiene web propia: solo aparece en ${socialNames(i.socials).join(" y ")}, donde no se ven bien horarios, carta o cómo reservar.${comp}`
+        : `${i.name} no tiene web propia: quien le busca en internet no encuentra dónde verle ni cómo contactar.${comp}`,
     };
   }
 

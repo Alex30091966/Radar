@@ -208,4 +208,10 @@ describe("escaneo de un municipio (cliente OSM simulado)", () => {
     expect(claimNext(db, ["search", "resolve"])!.kind).toBe("search");
     expect(JSON.parse(claimNext(db, ["search", "resolve"])!.payload).businessId).toBe(0);
   });
+
+  it("si no tiene web pero sí redes sociales, lo dice", () => {
+    const d = diagnose({ name: "A Bocados", category: "restaurantes", municipality: "Barcelona", competitors: 3, webStatus: "sin_web", webUrl: null, presence: null, hasPhone: true, socials: ["https://www.instagram.com/abocados.s.l", "https://facebook.com/Abocados.s.l"] });
+    expect(d.tags).toContain("Solo redes sociales");
+    expect(d.quePasa).toMatch(/solo aparece en Instagram y Facebook/);
+  });
 });

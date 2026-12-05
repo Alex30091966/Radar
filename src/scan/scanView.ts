@@ -5,7 +5,7 @@ import { getScan } from "./scanJob";
 
 interface Row {
   id: number; name: string; category: string | null; address: string | null; locality: string | null; postal_code: string | null;
-  lat: number | null; lon: number | null; phone_raw: string | null; source_url: string | null;
+  lat: number | null; lon: number | null; phone_raw: string | null; source_url: string | null; source_tags: string | null;
   web_status: string | null; official_url: string | null; web_reason: string | null;
   p_whatsapp: number | null; p_booking: number | null; p_chat: number | null; p_form: number | null; p_email: string | null; p_evidence: string | null;
   email: string | null;
@@ -16,12 +16,24 @@ const safeHttp = (u: string | null) => {
   try { const x = new URL(u); return x.protocol === "http:" || x.protocol === "https:" ? x.toString() : null; } catch { return null; }
 };
 
+function socialsOf(tags: string | null): string[] {
+  if (!tags) return [];
+  try {
+    const t = JSON.parse(tags) as Record<string, unknown>;
+    const list = Array.isArray(t.socials) ? t.socials.filter((x): x is string => typeof x === "string") : [];
+    for (const k of ["contact:instagram", "contact:facebook"]) if (typeof t[k] === "string") list.push(String(t[k]).startsWith("http") ? String(t[k]) : `https://${k.split(":")[1]}.com/${t[k]}`);
+    return list;
+  } catch {
+    return [];
+  }
+}
+
 export function scanView(db: DB, id: number) {
   const scan = getScan(db, id);
   if (!scan) return null;
   const rows = db
     .prepare(
-      `SELECT b.id, b.name, b.category, b.address, b.locality, b.postal_code, b.lat, b.lon, b.phone_raw, b.source_url,
+      `SELECT b.id, b.name, b.category, b.address, b.locality, b.postal_code, b.lat, b.lon, b.phone_raw, b.source_url, b.source_tags,
               w.status AS web_status, w.official_url, w.reason AS web_reason,
               p.whatsapp AS p_whatsapp, p.booking AS p_booking, p.chat AS p_chat, p.form AS p_form, p.email AS p_email, p.evidence AS p_evidence,
               (SELECT value_raw FROM contacts c WHERE c.business_id = b.id AND c.kind = 'correo' AND c.deleted_at IS NULL ORDER BY c.id LIMIT 1) AS email
@@ -41,7 +53,7 @@ export function scanView(db: DB, id: number) {
     const presence = r.p_whatsapp === null ? null : { whatsapp: !!r.p_whatsapp, booking: !!r.p_booking, chat: !!r.p_chat, form: !!r.p_form, email: r.p_email };
     const d: Diagnosis = diagnose({
       name: r.name, category: cat, municipality, competitors: (perCat.get(cat) ?? 1) - 1,
-      webStatus: r.web_status, webUrl: r.official_url, presence, hasPhone: !!r.phone_raw,
+      webStatus: r.web_status, webUrl: r.official_url, presence, hasPhone: !!r.phone_raw, socials: socialsOf(r.source_tags),
     });
     const email = r.email ?? r.p_email;
     return {
