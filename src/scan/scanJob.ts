@@ -1,6 +1,7 @@
 import type { DB } from "@/server/db";
 import { nowIso } from "@/server/db";
 import { getConfig } from "@/server/config";
+import { log } from "@/server/log";
 import { ensureSource, getResolution, upsertBusiness } from "@/server/repo";
 import { enqueue, isCancelRequested, JobCancelled, setProgress, type JobRow } from "@/jobs/queue";
 import { isChain, mapOsmElement, OSM_ATTRIBUTION } from "@/providers/osm";
@@ -114,10 +115,13 @@ export async function runScanJob(
     setProgress(db, job.id, `Buscando comercios de ${place.name} (Overture Maps)`);
     const bbox = place.bbox ?? (place.relationId ? await client.relationBbox(place.relationId) : null) ?? [place.lat - 0.04, place.lon - 0.05, place.lat + 0.04, place.lon + 0.05];
     try {
-      const raw = await overture(bbox);
+      const t0 = Date.now();
+      const raw = await overture(bbox, (m) => { setProgress(db, job.id, `Overture: ${m}`); log("info", "overture.paso", { scanId, paso: m }); });
+      log("info", "overture.ok", { scanId, filas: raw.length, ms: Date.now() - t0, bbox });
       overtureRows = filterToPlace(raw, muniName, cpFilter);
       overtureOk = true;
     } catch (e) {
+      log("warn", "overture.error", { scanId, error: e instanceof Error ? e.message.slice(0, 300) : String(e) });
       reasons.push(`Overture Maps no disponible ahora (${e instanceof Error ? e.message.slice(0, 120) : "error"}): solo OpenStreetMap`);
     }
   }

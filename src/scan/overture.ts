@@ -28,7 +28,7 @@ export interface OvertureRow {
 }
 
 /** Bbox: [sur, oeste, norte, este]. */
-export type OvertureFetch = (bbox: [number, number, number, number]) => Promise<OvertureRow[]>;
+export type OvertureFetch = (bbox: [number, number, number, number], log?: (m: string) => void) => Promise<OvertureRow[]>;
 
 export const fold = (v: string) => v.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/l·l/g, "ll").replace(/[^a-z0-9ñ ]/g, " ").replace(/\s+/g, " ").trim();
 const STOP = new Set(["de", "del", "dels", "la", "les", "el", "els", "l", "d", "i", "y", "sant", "santa"]);
@@ -128,16 +128,31 @@ let releaseCache: { value: string; at: number } | null = null;
 const RELEASE_RE = /^\d{4}-\d{2}-\d{2}\.\d+$/;
 
 /** Consulta real con DuckDB (módulo nativo cargado solo cuando se usa). */
-export const queryOverture: OvertureFetch = async (bbox) => {
+/** Ejecuta un paso con límite de tiempo; si se pasa, interrumpe DuckDB y lanza un error con el nombre del paso. */
+async function step<T>(con: { interrupt(): void }, name: string, ms: number, p: Promise<T>, log?: (m: string) => void): Promise<T> {
+  const t0 = Date.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      p,
+      new Promise<never>((_, rej) => { timer = setTimeout(() => { try { con.interrupt(); } catch { /* nada */ } rej(new Error(`tiempo agotado en «${name}» (${Math.round(ms / 1000)} s)`)); }, ms); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    log?.(`${name}: ${Date.now() - t0} ms`);
+  }
+}
+
+export const queryOverture: OvertureFetch = async (bbox, log) => {
   const [s, w, n, e] = bbox.map((v) => Number(v));
   if (![s, w, n, e].every(Number.isFinite) || n - s > 0.6 || e - w > 0.8) throw new Error("Zona demasiado grande para Overture");
   const { DuckDBInstance } = await import("@duckdb/node-api");
   const instance = await DuckDBInstance.create(":memory:");
   const con = await instance.connect();
   try {
-    await con.run("INSTALL httpfs; LOAD httpfs; SET s3_region='us-west-2';");
+    await step(con, "cargar httpfs", 120_000, con.run("INSTALL httpfs; LOAD httpfs; SET s3_region='us-west-2';"), log);
     if (!releaseCache || Date.now() - releaseCache.at > 12 * 3600_000) {
-      const r = await con.runAndReadAll("SELECT latest FROM read_json_auto('https://stac.overturemaps.org/catalog.json')");
+      const r = await step(con, "versión de Overture", 30_000, con.runAndReadAll("SELECT latest FROM read_json_auto('https://stac.overturemaps.org/catalog.json')"), log);
       const latest = String((r.getRowObjectsJson()[0] as { latest?: string } | undefined)?.latest ?? "");
       if (!RELEASE_RE.test(latest)) throw new Error("No se pudo saber la última versión de Overture");
       releaseCache = { value: latest, at: Date.now() };
@@ -151,7 +166,7 @@ export const queryOverture: OvertureFetch = async (bbox) => {
              brand.wikidata AS brand_wikidata, bbox.xmin AS lon, bbox.ymin AS lat
       FROM read_parquet('${path}', hive_partitioning = 1)
       WHERE bbox.xmin BETWEEN ${f(w)} AND ${f(e)} AND bbox.ymin BETWEEN ${f(s)} AND ${f(n)}`;
-    const reader = await con.runAndReadAll(sql);
+    const reader = await step(con, "consulta de lugares", 150_000, con.runAndReadAll(sql), log);
     return (reader.getRowObjectsJson() as unknown as OvertureRow[]).map((r) => ({ ...r, lon: Number(r.lon), lat: Number(r.lat), confidence: r.confidence == null ? null : Number(r.confidence) }));
   } finally {
     con.closeSync?.();
