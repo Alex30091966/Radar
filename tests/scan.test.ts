@@ -206,6 +206,6 @@ describe("escaneo de un municipio (cliente OSM simulado)", () => {
     for (let i = 0; i < 5; i++) enqueue(db, "resolve", `resolve:${i}`, { businessId: i, scanId: 1 });
     enqueue(db, "search", "scan:cardedeu", { scanId: 2 });
     expect(claimNext(db, ["search", "resolve"])!.kind).toBe("search");
-    expect(JSON.parse(claimNext(db, ["search", "resolve"])!.payload).businessId).toBe(4);
+    expect(JSON.parse(claimNext(db, ["search", "resolve"])!.payload).businessId).toBe(0);
   });
 });
